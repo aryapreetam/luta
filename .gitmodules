@@ -1,0 +1,4 @@
+[submodule "core"]
+	path = core
+	url = https://github.com/aryapreetam/compose-multiplatform-core.git
+	branch = luta-dom-web
