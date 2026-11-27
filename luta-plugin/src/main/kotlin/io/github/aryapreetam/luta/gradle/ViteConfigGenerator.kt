@@ -13,7 +13,8 @@ object ViteConfigGenerator {
         compileTaskPath: String,
         port: Int = 5173,
         ipcPort: Int? = null,
-        entryFile: File? = null
+        entryFile: File? = null,
+        enableHmr: Boolean = false
     ) {
         outputConfigFile.parentFile.mkdirs()
         val projectRootPath = projectRootDir.absolutePath.replace('\\', '/')
@@ -23,11 +24,11 @@ object ViteConfigGenerator {
         val isWindows = System.getProperty("os.name").lowercase().contains("windows")
         val gradlewFileName = if (isWindows) "gradlew.bat" else "gradlew"
         val gradlewPath = rootDir.resolve(gradlewFileName).absolutePath.replace('\\', '/')
-        val isJsTarget = compileTaskPath.contains("KotlinJs", ignoreCase = true) || outputDirPath.contains("/js/")
         val normalizedEntryPath = entryFile?.absolutePath?.replace('\\', '/') ?: ""
         val entryPath = if (normalizedEntryPath.isNotEmpty()) {
             "/@fs" + if (normalizedEntryPath.startsWith("/")) normalizedEntryPath else "/$normalizedEntryPath"
         } else ""
+        val dispatchHmr = enableHmr && entryPath.isNotEmpty()
 
         val content = """
             import { fileURLToPath } from 'url';
@@ -108,8 +109,7 @@ object ViteConfigGenerator {
                           server.moduleGraph.invalidateAll();
                         }
                       }
-                      console.log(`[luta-watcher ${'$'}{new Date().toISOString()}] notifyReload called! Sending luta:hmr-update...`);
-                      ${if (isJsTarget && entryPath.isNotEmpty()) """
+                      ${if (dispatchHmr) """
                       server.ws.send({
                         type: 'custom',
                         event: 'luta:hmr-update',
@@ -226,7 +226,7 @@ object ViteConfigGenerator {
                         return;
                       }
                       clearTimeout(debounceTimer);
-                      debounceTimer = setTimeout(runCompile, 120);
+                      debounceTimer = setTimeout(runCompile, 30);
                     }
 
                     server.watcher.add(srcDir);
@@ -333,24 +333,24 @@ object ViteConfigGenerator {
         outputHtmlFile: File,
         resourcesDir: File?,
         entryFile: File,
-        projectName: String
+        projectName: String,
+        enableHmr: Boolean = false
     ) {
         outputHtmlFile.parentFile.mkdirs()
         val normalizedPath = entryFile.absolutePath.replace('\\', '/')
         val entryPath = "/@fs" + if (normalizedPath.startsWith("/")) normalizedPath else "/$normalizedPath"
         val templateHtml = resourcesDir?.resolve("index.html")?.takeIf { it.exists() }
 
-        val hmrScript = """
+        val entryScript = if (enableHmr) {
+            """
             <script type="module">
                 import "$entryPath";
 
                 if (import.meta.hot) {
                     import.meta.hot.on('luta:hmr-update', async (data) => {
                         const target = (data && data.entryPath) || "$entryPath";
-                        console.log(`[luta-hmr ${'$'}{new Date().toISOString()}] In-place swap initiated for:`, target);
                         try {
-                            const mod = await import(/* @vite-ignore */ (target + '?t=' + Date.now()));
-                            console.log(`[luta-hmr ${'$'}{new Date().toISOString()}] In-place swap completed successfully. Root innerText:`, document.getElementById('root')?.innerText);
+                            await import(/* @vite-ignore */ (target + '?t=' + Date.now()));
                         } catch (err) {
                             console.error('[luta-hmr] Swap failed, falling back to full-reload:', err);
                             window.location.reload();
@@ -358,18 +358,21 @@ object ViteConfigGenerator {
                     });
                 }
             </script>
-        """.trimIndent()
+            """.trimIndent()
+        } else {
+            """<script type="module" src="$entryPath"></script>"""
+        }
 
         if (templateHtml != null) {
             val original = templateHtml.readText()
             val scriptRegex = Regex("""<script[^>]*src=["'][^"']*["'][^>]*></script>""", RegexOption.IGNORE_CASE)
-            val quotedScript = java.util.regex.Matcher.quoteReplacement(hmrScript)
+            val quotedScript = java.util.regex.Matcher.quoteReplacement(entryScript)
             val updated = if (scriptRegex.containsMatchIn(original)) {
                 scriptRegex.replace(original, quotedScript)
             } else if (original.contains("</body>", ignoreCase = true)) {
                 original.replace(Regex("</body>", RegexOption.IGNORE_CASE), "    $quotedScript\n</body>")
             } else {
-                original + "\n" + hmrScript
+                original + "\n" + entryScript
             }
             outputHtmlFile.writeText(updated)
         } else {
@@ -396,7 +399,7 @@ object ViteConfigGenerator {
                 </head>
                 <body>
                     <div id="root"></div>
-                    $hmrScript
+                    $entryScript
                 </body>
                 </html>
             """.trimIndent()

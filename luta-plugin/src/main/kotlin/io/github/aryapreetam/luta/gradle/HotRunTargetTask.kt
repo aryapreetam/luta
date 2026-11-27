@@ -12,7 +12,6 @@ import org.gradle.process.ExecOperations
 import org.gradle.tooling.GradleConnector
 import org.gradle.tooling.ProjectConnection
 import java.io.ByteArrayOutputStream
-import java.io.File
 import java.io.OutputStream
 import java.net.InetSocketAddress
 import javax.inject.Inject
@@ -46,6 +45,9 @@ abstract class HotRunTargetTask @Inject constructor(
     abstract val userViteConfigFile: RegularFileProperty
 
     @get:Input
+    abstract val projectName: Property<String>
+
+    @get:Input
     abstract val port: Property<Int>
 
     @get:Input
@@ -54,14 +56,22 @@ abstract class HotRunTargetTask @Inject constructor(
     @get:Input
     abstract val targetName: Property<String>
 
+    @get:Input
+    abstract val reloadMode: Property<ReloadMode>
+
     @TaskAction
     fun run() {
         val outDir = outputDirectory.get().asFile
         val workingDir = viteWorkingDir.get().asFile
+        val moduleName = projectName.get()
+        val target = targetName.get()
+        val activeReloadMode = reloadMode.get()
+        val enableHmr = activeReloadMode == ReloadMode.HMR && target.equals("js", ignoreCase = true)
         workingDir.mkdirs()
 
         // 1. Resolve entry module file
-        val entryFile = resolveEntryFile(outDir)
+        val preferred = if (entryModuleName.isPresent) entryModuleName.get() else null
+        val entryFile = EntryModuleResolver.resolve(outDir, preferred, moduleName)
             ?: throw IllegalStateException(
                 "Could not find compiled entry module in ${outDir.absolutePath}. Ensure the project builds successfully before running."
             )
@@ -77,7 +87,8 @@ abstract class HotRunTargetTask @Inject constructor(
             outputHtmlFile = indexHtml,
             resourcesDir = resDir,
             entryFile = entryFile,
-            projectName = project.name
+            projectName = moduleName,
+            enableHmr = enableHmr
         )
 
         // 3. Dynamic port allocation
@@ -126,7 +137,7 @@ abstract class HotRunTargetTask @Inject constructor(
                     logger.error("[luta] Fast recompilation failed: $errorMsg")
                 } finally {
                     try {
-                        Thread.sleep(100)
+                        Thread.sleep(25)
                     } catch (_: InterruptedException) {
                         Thread.currentThread().interrupt()
                     }
@@ -194,13 +205,13 @@ abstract class HotRunTargetTask @Inject constructor(
                 compileTaskPath = taskPath,
                 port = allocatedPort,
                 ipcPort = ipcPort,
-                entryFile = entryFile
+                entryFile = entryFile,
+                enableHmr = enableHmr
             )
             generatedConfig
         }
 
-        val target = targetName.get()
-        logger.lifecycle("Starting Vite dev server for ${project.name} ($target) on port $allocatedPort...")
+        logger.lifecycle("Starting Vite dev server for $moduleName ($target, reloadMode=$activeReloadMode) on port $allocatedPort...")
         logger.lifecycle("Serving unbundled Kotlin from ${outDir.absolutePath}")
         logger.lifecycle("Vite config: ${configFile.absolutePath}")
 
@@ -227,64 +238,6 @@ abstract class HotRunTargetTask @Inject constructor(
                 connection?.close()
             } catch (_: Exception) {}
         }
-    }
-
-    private fun resolveEntryFile(outDir: File): File? {
-        val preferredName = if (entryModuleName.isPresent && entryModuleName.get().isNotBlank()) {
-            entryModuleName.get()
-        } else null
-
-        // 1. Check preferred module name with .mjs or .js
-        if (preferredName != null) {
-            val preferredMjs = outDir.resolve("$preferredName.mjs")
-            if (preferredMjs.exists()) return preferredMjs
-            val preferredJs = outDir.resolve("$preferredName.js")
-            if (preferredJs.exists()) return preferredJs
-        }
-
-        // 2. Check for project name matching files
-        val projectFiles = outDir.listFiles { file ->
-            file.isFile && (file.name.endsWith(".mjs") || file.name.endsWith(".js")) &&
-                !file.name.endsWith(".import-object.mjs") &&
-                !file.name.endsWith(".js-builtins.mjs") &&
-                (file.name.contains(project.name) || (preferredName != null && file.name.contains(preferredName)))
-        } ?: emptyArray()
-
-        if (projectFiles.isNotEmpty()) {
-            val withMain = projectFiles.firstOrNull { file ->
-                try {
-                    file.readText().contains("mainWrapper")
-                } catch (_: Exception) {
-                    false
-                }
-            }
-            if (withMain != null) return withMain
-            return projectFiles.first()
-        }
-
-        // 3. Fallback: scan any .mjs or .js file in outDir containing mainWrapper
-        val allJsFiles = outDir.listFiles { file ->
-            file.isFile && (file.name.endsWith(".mjs") || file.name.endsWith(".js")) &&
-                !file.name.endsWith(".import-object.mjs") &&
-                !file.name.endsWith(".js-builtins.mjs")
-        } ?: emptyArray()
-
-        val mainFile = allJsFiles.firstOrNull { file ->
-            try {
-                file.readText().contains("mainWrapper")
-            } catch (_: Exception) {
-                false
-            }
-        }
-        if (mainFile != null) return mainFile
-
-        // 4. Return first non-dependency file
-        return allJsFiles.firstOrNull { file ->
-            !file.name.startsWith("kotlin-") &&
-                !file.name.startsWith("compose-") &&
-                !file.name.startsWith("androidx-") &&
-                !file.name.startsWith("kotlinx-")
-        } ?: allJsFiles.firstOrNull()
     }
 
     private class TeeOutputStream(

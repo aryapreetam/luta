@@ -8,7 +8,6 @@ import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.TaskAction
 import org.gradle.process.ExecOperations
-import java.io.File
 import javax.inject.Inject
 
 abstract class WasmJsViteRunTask @Inject constructor(
@@ -37,6 +36,9 @@ abstract class WasmJsViteRunTask @Inject constructor(
     abstract val userViteConfigFile: RegularFileProperty
 
     @get:Input
+    abstract val projectName: Property<String>
+
+    @get:Input
     abstract val port: Property<Int>
 
     @get:Input
@@ -46,9 +48,11 @@ abstract class WasmJsViteRunTask @Inject constructor(
     fun run() {
         val outDir = outputDirectory.get().asFile
         val workingDir = viteWorkingDir.get().asFile
+        val moduleName = projectName.get()
         workingDir.mkdirs()
 
-        val entryFile = resolveEntryFile(outDir)
+        val preferred = if (entryModuleName.isPresent) entryModuleName.get() else null
+        val entryFile = EntryModuleResolver.resolve(outDir, preferred, moduleName)
             ?: throw IllegalStateException(
                 "Could not find compiled entry module in ${outDir.absolutePath}. Ensure the project builds successfully before running."
             )
@@ -63,7 +67,8 @@ abstract class WasmJsViteRunTask @Inject constructor(
             outputHtmlFile = indexHtml,
             resourcesDir = resDir,
             entryFile = entryFile,
-            projectName = project.name
+            projectName = moduleName,
+            enableHmr = false
         )
 
         val preferredPort = port.get()
@@ -94,7 +99,7 @@ abstract class WasmJsViteRunTask @Inject constructor(
             generatedConfig
         }
 
-        logger.lifecycle("Starting direct Vite dev server for ${project.name} (wasmJs) on port $allocatedPort...")
+        logger.lifecycle("Starting direct Vite dev server for $moduleName (wasmJs) on port $allocatedPort...")
         val isWindows = System.getProperty("os.name").lowercase().contains("windows")
         val npxExecutable = if (isWindows) "npx.cmd" else "npx"
         val version = viteVersion.get()
@@ -109,56 +114,5 @@ abstract class WasmJsViteRunTask @Inject constructor(
                 configFile.absolutePath
             )
         }
-    }
-
-    private fun resolveEntryFile(outDir: File): File? {
-        val preferredName = if (entryModuleName.isPresent && entryModuleName.get().isNotBlank()) {
-            entryModuleName.get()
-        } else null
-
-        if (preferredName != null) {
-            val preferredMjs = outDir.resolve("$preferredName.mjs")
-            if (preferredMjs.exists()) return preferredMjs
-            val preferredJs = outDir.resolve("$preferredName.js")
-            if (preferredJs.exists()) return preferredJs
-        }
-
-        val projectFiles = outDir.listFiles { file ->
-            file.isFile && (file.name.endsWith(".mjs") || file.name.endsWith(".js")) &&
-                !file.name.endsWith(".import-object.mjs") &&
-                !file.name.endsWith(".js-builtins.mjs") &&
-                (file.name.contains(project.name) || (preferredName != null && file.name.contains(preferredName)))
-        } ?: emptyArray()
-
-        if (projectFiles.isNotEmpty()) {
-            val withMain = projectFiles.firstOrNull { file ->
-                try {
-                    file.readText().contains("mainWrapper")
-                } catch (_: Exception) {
-                    false
-                }
-            }
-            if (withMain != null) return withMain
-            return projectFiles.first()
-        }
-
-        val allJsFiles = outDir.listFiles { file ->
-            file.isFile && (file.name.endsWith(".mjs") || file.name.endsWith(".js")) &&
-                !file.name.endsWith(".import-object.mjs") &&
-                !file.name.endsWith(".js-builtins.mjs")
-        } ?: emptyArray()
-
-        return allJsFiles.firstOrNull { file ->
-            try {
-                file.readText().contains("mainWrapper")
-            } catch (_: Exception) {
-                false
-            }
-        } ?: allJsFiles.firstOrNull { file ->
-            !file.name.startsWith("kotlin-") &&
-                !file.name.startsWith("compose-") &&
-                !file.name.startsWith("androidx-") &&
-                !file.name.startsWith("kotlinx-")
-        } ?: allJsFiles.firstOrNull()
     }
 }

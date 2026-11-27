@@ -1,108 +1,221 @@
 package io.github.aryapreetam.luta.gradle
 
+import org.gradle.api.Action
 import org.gradle.api.GradleException
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.provider.Property
-import org.jetbrains.kotlin.gradle.dsl.KotlinMultiplatformExtension
-import org.jetbrains.kotlin.gradle.targets.js.dsl.KotlinJsTargetDsl
-import org.jetbrains.kotlin.gradle.targets.js.ir.KotlinJsIrLink
+import org.gradle.api.tasks.Nested
 
+/**
+ * Web rendering engine target configured by [LutaExtension.engine].
+ */
 enum class Engine {
+    /** Compiles Compose UI web targets (`wasmJs`, `js`) to native HTML DOM and SVG elements without Skiko. */
     DOM,
+    /** Disables Luta DOM engine substitution and retains upstream Skia Canvas rendering. */
     CANVAS
 }
 
-abstract class LutaExtension {
-    abstract val engine: Property<Engine>
-    abstract val vitePort: Property<Int>
+/**
+ * Browser reload behavior for Luta development server tasks (`hotRunJs`, `hotRunWasm`).
+ */
+enum class ReloadMode {
+    /** Watches Kotlin sources, recompiles incrementally, and swaps JS modules in-place preserving `rememberSaveable` state. Falls back to [FULL_RELOAD] on Wasm or swap errors. */
+    HMR,
+    /** Watches Kotlin sources, recompiles incrementally, and triggers a full browser page reload. */
+    FULL_RELOAD,
+    /** Disables hot-reload tasks (`hotRunJs`, `hotRunWasm`) and dev IR build-cache injection. Pure DOM engine mode. */
+    DISABLED
+}
+
+/**
+ * Configuration for the Luta Vite development server.
+ * Only applicable when [LutaExtension.engine] is [Engine.DOM].
+ */
+abstract class LutaDevServerExtension {
+    /** Controls how source edits update the browser. Defaults to [ReloadMode.HMR]. */
+    abstract val reloadMode: Property<ReloadMode>
+
+    /** Preferred localhost port for Vite. Dynamically falls back to a free port when occupied. Defaults to `5173`. */
+    abstract val port: Property<Int>
+
+    /** Vite npm version invoked via `npx`. Defaults to `"8.3.4"`. */
     abstract val viteVersion: Property<String>
+}
+
+/**
+ * Top-level Gradle DSL extension registered under `luta { ... }`.
+ */
+abstract class LutaExtension {
+    /** Rendering engine for web targets. Defaults to [Engine.DOM]. */
+    abstract val engine: Property<Engine>
+
+    /** Development server and hot-reload settings. Only applicable when [engine] is [Engine.DOM]. */
+    @get:Nested
+    abstract val devServer: LutaDevServerExtension
+
+    internal var devServerConfigured: Boolean = false
+        private set
+
+    /** Configures development server and reload settings. Only applicable when [engine] is [Engine.DOM]. */
+    fun devServer(action: Action<LutaDevServerExtension>) {
+        devServerConfigured = true
+        action.execute(devServer)
+    }
 }
 
 class LutaPlugin : Plugin<Project> {
     companion object {
+        const val DEFAULT_PORT: Int = 5173
+        const val DEFAULT_VITE_VERSION: String = "8.3.4"
+
         val LUTA_MODULES = setOf(
             "ui", "ui-wasm-js", "ui-js",
             "ui-graphics", "ui-graphics-wasm-js", "ui-graphics-js",
-            "ui-text", "ui-text-wasm-js", "ui-text-js",
-            "ui-unit", "ui-unit-wasm-js", "ui-unit-js",
-            "ui-geometry", "ui-geometry-wasm-js", "ui-geometry-js",
-            "ui-util", "ui-util-wasm-js", "ui-util-js"
+            "ui-text", "ui-text-wasm-js", "ui-text-js"
         )
+
+        internal fun isWebConfiguration(name: String, webTargetNames: Set<String>): Boolean {
+            return webTargetNames.any { prefix ->
+                name == prefix || (name.startsWith(prefix) && name[prefix.length].isUpperCase())
+            }
+        }
+
+        internal fun isWasmSkikoConfiguration(name: String): Boolean {
+            return name.contains("skiko", ignoreCase = true) && name.contains("wasm", ignoreCase = true)
+        }
     }
 
     override fun apply(project: Project) {
         val extension = project.extensions.create("luta", LutaExtension::class.java).apply {
             engine.convention(Engine.DOM)
-            vitePort.convention(5173)
-            viteVersion.convention("8.3.4")
         }
 
-        // Auto-configure useEsModules() on Kotlin/JS target when engine is DOM
+        // Auto-configure useEsModules() on Kotlin/JS targets when engine is DOM
         project.plugins.withId("org.jetbrains.kotlin.multiplatform") {
-            val kotlinExt = project.extensions.findByType(KotlinMultiplatformExtension::class.java)
-            kotlinExt?.targets?.matching { it.name == "js" }?.configureEach {
-                if (this is KotlinJsTargetDsl) {
-                    if (extension.engine.getOrElse(Engine.DOM) == Engine.DOM) {
-                        useEsModules()
-                    }
-                }
+            KmpTargetWiring.autoEnableJsEsModules(project) {
+                extension.engine.getOrElse(Engine.DOM) == Engine.DOM
             }
         }
 
         project.afterEvaluate {
+            val hasExplicitDevServerConfig = extension.devServerConfigured ||
+                extension.devServer.reloadMode.isPresent ||
+                extension.devServer.port.isPresent ||
+                extension.devServer.viteVersion.isPresent
+
             if (extension.engine.get() != Engine.DOM) {
-                // When engine is CANVAS, do not exclude Skiko or register Luta DOM tasks
+                if (hasExplicitDevServerConfig) {
+                    throw GradleException(
+                        """
+                        |FAILURE: luta.devServer cannot be configured when engine = Engine.CANVAS.
+                        |Reason: Luta development server and reload modes only apply to Engine.DOM.
+                        |Fix: Remove the devServer configuration block or set engine.set(Engine.DOM).
+                        """.trimMargin()
+                    )
+                }
                 return@afterEvaluate
             }
 
-            // 1. Dependency substitution & Skiko exclusion for DOM engine
-            project.configurations.all {
+            // Apply devServer conventions only for Engine.DOM
+            extension.devServer.reloadMode.convention(ReloadMode.HMR)
+            extension.devServer.port.convention(DEFAULT_PORT)
+            extension.devServer.viteVersion.convention(DEFAULT_VITE_VERSION)
+
+            val activeReloadMode = extension.devServer.reloadMode.get()
+            val hasKmpPlugin = project.plugins.hasPlugin("org.jetbrains.kotlin.multiplatform")
+            val webTargetNames = if (hasKmpPlugin) {
+                KmpTargetWiring.webTargetNames(project)
+            } else {
+                setOf("js", "wasmJs")
+            }
+
+            val coreGroup = project.findProperty("luta.coreGroup")?.toString()?.takeIf { it.isNotBlank() }
+                ?: LutaBuildVersion.GROUP
+            val coreVersion = project.findProperty("luta.coreVersion")?.toString()?.takeIf { it.isNotBlank() }
+                ?: LutaBuildVersion.VERSION
+            val isSnapshotCore = coreVersion.endsWith("-SNAPSHOT")
+            val projectLogger = project.logger
+            var warnedComposeMismatch = false
+
+            // 1. Web-only Skiko exclusion & 3-module DOM engine substitution (Android/iOS/Desktop untouched)
+            project.configurations.configureEach {
+                val webConfig = isWebConfiguration(name, webTargetNames)
+                val wasmSkikoConfig = isWasmSkikoConfiguration(name)
+                if (!webConfig && !wasmSkikoConfig) return@configureEach
+
                 exclude(mapOf("group" to "org.jetbrains.skiko"))
 
-                resolutionStrategy {
-                    cacheChangingModulesFor(0, "seconds")
-                    eachDependency {
-                        if (requested.group == "org.jetbrains.compose.ui" && requested.name in LUTA_MODULES) {
-                            useVersion("1.10.1-luta-SNAPSHOT")
+                if (webConfig) {
+                    resolutionStrategy {
+                        if (isSnapshotCore) {
+                            cacheChangingModulesFor(0, "seconds")
                         }
-                        if (requested.group == "org.jetbrains.compose.runtime") {
-                            useVersion("1.10.1")
+                        eachDependency {
+                            if (requested.group == "org.jetbrains.compose.ui" && requested.name in LUTA_MODULES) {
+                                useTarget("$coreGroup:${requested.name}:$coreVersion")
+                                because("Luta DOM engine substitutes Skia-backed Compose UI web modules")
+                            }
+                        }
+                    }
+
+                    incoming.afterResolve {
+                        if (warnedComposeMismatch) return@afterResolve
+                        val resolvedRuntimeVersion = resolutionResult.allComponents
+                            .mapNotNull { it.moduleVersion }
+                            .firstOrNull {
+                                it.group == "org.jetbrains.compose.runtime" &&
+                                    (it.name == "runtime" || it.name == "runtime-wasm-js" || it.name == "runtime-js")
+                            }
+                            ?.version
+                        if (resolvedRuntimeVersion != null && resolvedRuntimeVersion != LutaBuildVersion.COMPOSE_VERSION) {
+                            warnedComposeMismatch = true
+                            projectLogger.warn(
+                                "[luta] Resolved Compose Multiplatform runtime $resolvedRuntimeVersion; " +
+                                    "Luta ${LutaBuildVersion.VERSION} is built and verified against Compose ${LutaBuildVersion.COMPOSE_VERSION}."
+                            )
                         }
                     }
                 }
             }
 
-            // 2. Auto-inject useEsModules() if not already triggered
-            val kotlinExt = project.extensions.findByType(KotlinMultiplatformExtension::class.java)
-            (kotlinExt?.targets?.findByName("js") as? KotlinJsTargetDsl)?.useEsModules()
+            // Disable Compose's Skiko Wasm runtime unpacking task when Engine.DOM is active
+            project.tasks.matching { it.name == "unpackSkikoWasmRuntime" }.configureEach {
+                onlyIf { false }
+            }
 
-            // 3. Optimize JS IR development linking performance
-            project.tasks.withType(KotlinJsIrLink::class.java).configureEach {
-                if (name.contains("DevelopmentExecutable", ignoreCase = true)) {
-                    compilerOptions {
-                        if (!freeCompilerArgs.get().contains("-Xir-build-cache")) {
-                            freeCompilerArgs.add("-Xir-build-cache")
-                        }
-                    }
-                }
+            // 2. Ensure useEsModules() is active on Kotlin/JS targets
+            if (hasKmpPlugin) {
+                KmpTargetWiring.ensureJsEsModules(project)
+            }
+
+            // 3. Optimize JS IR development linking when hot reload is enabled
+            if (hasKmpPlugin && activeReloadMode != ReloadMode.DISABLED) {
+                KmpTargetWiring.enableDevIrBuildCache(project)
             }
 
             val compileDevJs = project.tasks.findByName("compileDevelopmentExecutableKotlinJs")
             val compileDevWasm = project.tasks.findByName("compileDevelopmentExecutableKotlinWasmJs")
             val compileProdWasm = project.tasks.findByName("compileProductionExecutableKotlinWasmJs")
+            val moduleName = project.name
 
             // 4. Register hotRunJs
-            if (compileDevJs != null) {
+            if (activeReloadMode == ReloadMode.DISABLED) {
+                registerDisabledHotRunTask(project, "hotRunJs")
+            } else if (compileDevJs != null) {
                 project.tasks.register("hotRunJs", HotRunJsTask::class.java) {
-                    description = "Runs the unbundled Kotlin/JS application via Vite dev server with sub-second hot reload"
+                    description = "Runs the unbundled Kotlin/JS application via Vite dev server with hot reload"
                     group = "luta"
                     dependsOn(compileDevJs)
 
                     targetName.convention("js")
-                    if (compileDevJs is KotlinJsIrLink) {
-                        outputDirectory.convention(compileDevJs.destinationDirectory)
-                        entryModuleName.convention(project.name)
+                    projectName.convention(moduleName)
+                    reloadMode.convention(extension.devServer.reloadMode)
+                    val destDir = if (hasKmpPlugin) KmpTargetWiring.irLinkDestinationDir(compileDevJs) else null
+                    if (destDir != null) {
+                        outputDirectory.convention(destDir)
+                        entryModuleName.convention(moduleName)
                     } else {
                         outputDirectory.convention(
                             project.layout.buildDirectory.dir("compileSync/js/main/developmentExecutable/kotlin")
@@ -123,12 +236,12 @@ class LutaPlugin : Plugin<Project> {
                         else "${project.path}:compileDevelopmentExecutableKotlinJs"
                     )
                     userViteConfigFile.convention(project.layout.projectDirectory.file("vite.config.mjs"))
-                    port.convention(extension.vitePort)
-                    viteVersion.convention(extension.viteVersion)
+                    port.convention(extension.devServer.port)
+                    viteVersion.convention(extension.devServer.viteVersion)
                 }
             } else {
                 project.tasks.register("hotRunJs") {
-                    description = "Runs the unbundled Kotlin/JS application via Vite dev server with sub-second hot reload"
+                    description = "Runs the unbundled Kotlin/JS application via Vite dev server with hot reload"
                     group = "luta"
                     doLast {
                         throw GradleException(
@@ -142,17 +255,22 @@ class LutaPlugin : Plugin<Project> {
                 }
             }
 
-            // 5. Register hotRunWasm
-            if (compileDevWasm != null) {
+            // 5. Register hotRunWasm & wasmJsViteRun
+            if (activeReloadMode == ReloadMode.DISABLED) {
+                registerDisabledHotRunTask(project, "hotRunWasm")
+            } else if (compileDevWasm != null) {
                 project.tasks.register("hotRunWasm", HotRunWasmTask::class.java) {
                     description = "Runs the unbundled Kotlin/Wasm application via Vite dev server"
                     group = "luta"
                     dependsOn(compileDevWasm)
 
                     targetName.convention("wasmJs")
-                    if (compileDevWasm is KotlinJsIrLink) {
-                        outputDirectory.convention(compileDevWasm.destinationDirectory)
-                        entryModuleName.convention(project.name)
+                    projectName.convention(moduleName)
+                    reloadMode.convention(extension.devServer.reloadMode)
+                    val destDir = if (hasKmpPlugin) KmpTargetWiring.irLinkDestinationDir(compileDevWasm) else null
+                    if (destDir != null) {
+                        outputDirectory.convention(destDir)
+                        entryModuleName.convention(moduleName)
                     } else {
                         outputDirectory.convention(
                             project.layout.buildDirectory.dir("compileSync/wasmJs/main/developmentExecutable/kotlin")
@@ -171,35 +289,8 @@ class LutaPlugin : Plugin<Project> {
                         else "${project.path}:compileDevelopmentExecutableKotlinWasmJs"
                     )
                     userViteConfigFile.convention(project.layout.projectDirectory.file("vite.config.mjs"))
-                    port.convention(extension.vitePort)
-                    viteVersion.convention(extension.viteVersion)
-                }
-
-                // Direct Vite dev server runner without continuous recompilation loop
-                project.tasks.register("wasmJsViteRun", WasmJsViteRunTask::class.java) {
-                    description = "Runs the compiled Kotlin/Wasm application via Vite dev server without continuous recompilation"
-                    group = "luta"
-                    dependsOn(compileDevWasm)
-
-                    if (compileDevWasm is KotlinJsIrLink) {
-                        outputDirectory.convention(compileDevWasm.destinationDirectory)
-                        entryModuleName.convention(project.name)
-                    } else {
-                        outputDirectory.convention(
-                            project.layout.buildDirectory.dir("compileSync/wasmJs/main/developmentExecutable/kotlin")
-                        )
-                    }
-                    resourcesDirectory.convention(
-                        project.layout.projectDirectory.dir("src/wasmJsMain/resources")
-                    )
-                    viteWorkingDir.convention(
-                        project.layout.buildDirectory.dir("luta-vite/wasmJs-direct")
-                    )
-                    projectRootDir.convention(project.layout.projectDirectory)
-                    rootDir.convention(project.rootProject.layout.projectDirectory)
-                    userViteConfigFile.convention(project.layout.projectDirectory.file("vite.config.mjs"))
-                    port.convention(extension.vitePort)
-                    viteVersion.convention(extension.viteVersion)
+                    port.convention(extension.devServer.port)
+                    viteVersion.convention(extension.devServer.viteVersion)
                 }
             } else {
                 project.tasks.register("hotRunWasm") {
@@ -217,20 +308,61 @@ class LutaPlugin : Plugin<Project> {
                 }
             }
 
+            if (compileDevWasm != null) {
+                // Direct Vite dev server runner without continuous recompilation loop
+                project.tasks.register("wasmJsViteRun", WasmJsViteRunTask::class.java) {
+                    description = "Runs the compiled Kotlin/Wasm application via Vite dev server without continuous recompilation"
+                    group = "luta"
+                    dependsOn(compileDevWasm)
+
+                    projectName.convention(moduleName)
+                    val destDir = if (hasKmpPlugin) KmpTargetWiring.irLinkDestinationDir(compileDevWasm) else null
+                    if (destDir != null) {
+                        outputDirectory.convention(destDir)
+                        entryModuleName.convention(moduleName)
+                    } else {
+                        outputDirectory.convention(
+                            project.layout.buildDirectory.dir("compileSync/wasmJs/main/developmentExecutable/kotlin")
+                        )
+                    }
+                    resourcesDirectory.convention(
+                        project.layout.projectDirectory.dir("src/wasmJsMain/resources")
+                    )
+                    viteWorkingDir.convention(
+                        project.layout.buildDirectory.dir("luta-vite/wasmJs-direct")
+                    )
+                    projectRootDir.convention(project.layout.projectDirectory)
+                    rootDir.convention(project.rootProject.layout.projectDirectory)
+                    userViteConfigFile.convention(project.layout.projectDirectory.file("vite.config.mjs"))
+                    port.convention(extension.devServer.port)
+                    viteVersion.convention(extension.devServer.viteVersion)
+                }
+            }
+
             // 6. Register wasmJsViteDistribution (production bundling via Vite 8 + Rolldown)
             if (compileProdWasm != null) {
+                val prodSyncWasm = project.tasks.findByName("wasmJsProductionExecutableCompileSync")
+                val prodOptWasm = project.tasks.findByName("compileProductionExecutableKotlinWasmJsOptimize")
                 project.tasks.register("wasmJsViteDistribution", WasmJsViteDistributionTask::class.java) {
                     description = "Bundles the production Kotlin/Wasm application via Vite 8 + Rolldown"
                     group = "luta"
-                    dependsOn(compileProdWasm)
+                    dependsOn(prodSyncWasm ?: prodOptWasm ?: compileProdWasm)
 
-                    if (compileProdWasm is KotlinJsIrLink) {
-                        outputDirectory.convention(compileProdWasm.destinationDirectory)
-                        entryModuleName.convention(project.name)
-                    } else {
+                    projectName.convention(moduleName)
+                    entryModuleName.convention(moduleName)
+                    if (prodOptWasm != null || prodSyncWasm != null) {
                         outputDirectory.convention(
-                            project.layout.buildDirectory.dir("compileSync/wasmJs/main/productionExecutable/kotlin")
+                            project.layout.buildDirectory.dir("compileSync/wasmJs/main/productionExecutable/optimized")
                         )
+                    } else {
+                        val destDir = if (hasKmpPlugin) KmpTargetWiring.irLinkDestinationDir(compileProdWasm) else null
+                        if (destDir != null) {
+                            outputDirectory.convention(destDir)
+                        } else {
+                            outputDirectory.convention(
+                                project.layout.buildDirectory.dir("compileSync/wasmJs/main/productionExecutable/kotlin")
+                            )
+                        }
                     }
                     resourcesDirectory.convention(
                         project.layout.projectDirectory.dir("src/wasmJsMain/resources")
@@ -243,8 +375,23 @@ class LutaPlugin : Plugin<Project> {
                     )
                     projectRootDir.convention(project.layout.projectDirectory)
                     rootDir.convention(project.rootProject.layout.projectDirectory)
-                    viteVersion.convention(extension.viteVersion)
+                    viteVersion.convention(extension.devServer.viteVersion)
                 }
+            }
+        }
+    }
+
+    private fun registerDisabledHotRunTask(project: Project, taskName: String) {
+        project.tasks.register(taskName) {
+            description = "Disabled by luta.devServer.reloadMode = ReloadMode.DISABLED"
+            group = "luta"
+            doLast {
+                throw GradleException(
+                    """
+                    |FAILURE: Task :$taskName is disabled because luta.devServer.reloadMode is set to ReloadMode.DISABLED.
+                    |Fix: Set reloadMode.set(ReloadMode.HMR) or reloadMode.set(ReloadMode.FULL_RELOAD), or run './gradlew wasmJsViteRun'.
+                    """.trimMargin()
+                )
             }
         }
     }

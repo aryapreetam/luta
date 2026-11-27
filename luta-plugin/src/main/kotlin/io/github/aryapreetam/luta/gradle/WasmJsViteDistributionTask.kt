@@ -8,7 +8,6 @@ import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.tasks.TaskAction
 import org.gradle.process.ExecOperations
-import java.io.File
 import javax.inject.Inject
 
 abstract class WasmJsViteDistributionTask @Inject constructor(
@@ -37,6 +36,9 @@ abstract class WasmJsViteDistributionTask @Inject constructor(
     abstract val distributionDirectory: DirectoryProperty
 
     @get:Input
+    abstract val projectName: Property<String>
+
+    @get:Input
     abstract val viteVersion: Property<String>
 
     @TaskAction
@@ -44,10 +46,12 @@ abstract class WasmJsViteDistributionTask @Inject constructor(
         val outDir = outputDirectory.get().asFile
         val workingDir = viteWorkingDir.get().asFile
         val distDir = distributionDirectory.get().asFile
+        val moduleName = projectName.get()
         workingDir.mkdirs()
         distDir.mkdirs()
 
-        val entryFile = resolveEntryFile(outDir)
+        val preferred = if (entryModuleName.isPresent) entryModuleName.get() else null
+        val entryFile = EntryModuleResolver.resolve(outDir, preferred, moduleName)
             ?: throw IllegalStateException(
                 "Could not find compiled production entry module in ${outDir.absolutePath}. Ensure compileProductionExecutableKotlinWasmJs runs first."
             )
@@ -62,7 +66,8 @@ abstract class WasmJsViteDistributionTask @Inject constructor(
             outputHtmlFile = indexHtml,
             resourcesDir = resDir,
             entryFile = entryFile,
-            projectName = project.name
+            projectName = moduleName,
+            enableHmr = false
         )
 
         val configFile = workingDir.resolve("vite.build.config.mjs")
@@ -74,7 +79,7 @@ abstract class WasmJsViteDistributionTask @Inject constructor(
             distDir = distDir
         )
 
-        logger.lifecycle("[luta] Bundling production distribution for ${project.name} via Vite 8 + Rolldown...")
+        logger.lifecycle("[luta] Bundling production distribution for $moduleName via Vite 8 + Rolldown...")
         val isWindows = System.getProperty("os.name").lowercase().contains("windows")
         val npxExecutable = if (isWindows) "npx.cmd" else "npx"
         val version = viteVersion.get()
@@ -92,56 +97,5 @@ abstract class WasmJsViteDistributionTask @Inject constructor(
         }
 
         logger.lifecycle("[luta] Production distribution generated at ${distDir.absolutePath}")
-    }
-
-    private fun resolveEntryFile(outDir: File): File? {
-        val preferredName = if (entryModuleName.isPresent && entryModuleName.get().isNotBlank()) {
-            entryModuleName.get()
-        } else null
-
-        if (preferredName != null) {
-            val preferredMjs = outDir.resolve("$preferredName.mjs")
-            if (preferredMjs.exists()) return preferredMjs
-            val preferredJs = outDir.resolve("$preferredName.js")
-            if (preferredJs.exists()) return preferredJs
-        }
-
-        val projectFiles = outDir.listFiles { file ->
-            file.isFile && (file.name.endsWith(".mjs") || file.name.endsWith(".js")) &&
-                !file.name.endsWith(".import-object.mjs") &&
-                !file.name.endsWith(".js-builtins.mjs") &&
-                (file.name.contains(project.name) || (preferredName != null && file.name.contains(preferredName)))
-        } ?: emptyArray()
-
-        if (projectFiles.isNotEmpty()) {
-            val withMain = projectFiles.firstOrNull { file ->
-                try {
-                    file.readText().contains("mainWrapper")
-                } catch (_: Exception) {
-                    false
-                }
-            }
-            if (withMain != null) return withMain
-            return projectFiles.first()
-        }
-
-        val allJsFiles = outDir.listFiles { file ->
-            file.isFile && (file.name.endsWith(".mjs") || file.name.endsWith(".js")) &&
-                !file.name.endsWith(".import-object.mjs") &&
-                !file.name.endsWith(".js-builtins.mjs")
-        } ?: emptyArray()
-
-        return allJsFiles.firstOrNull { file ->
-            try {
-                file.readText().contains("mainWrapper")
-            } catch (_: Exception) {
-                false
-            }
-        } ?: allJsFiles.firstOrNull { file ->
-            !file.name.startsWith("kotlin-") &&
-                !file.name.startsWith("compose-") &&
-                !file.name.startsWith("androidx-") &&
-                !file.name.startsWith("kotlinx-")
-        } ?: allJsFiles.firstOrNull()
     }
 }
