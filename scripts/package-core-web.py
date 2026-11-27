@@ -355,8 +355,23 @@ def write_root_module(dst_module: Path, group: str, module_name: str, version: s
     dst_module.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
 
 
+def resolve_signing_key(key_id: str | None) -> str | None:
+    candidate = key_id.strip() if key_id else ""
+    if not candidate:
+        return None
+    check = subprocess.run(
+        ["gpg", "--batch", "--no-tty", "--list-secret-keys", candidate],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    if check.returncode == 0:
+        return candidate
+    print(f"[luta-core] Note: SIGNING_KEY_ID '{candidate}' not matched directly by GPG; using default imported secret key.")
+    return None
+
+
 def sign_file(path: Path, passphrase: str | None, key_id: str | None) -> None:
-    cmd = ["gpg", "--batch", "--yes", "--armor", "--detach-sign"]
+    cmd = ["gpg", "--batch", "--yes", "--no-tty", "--armor", "--detach-sign"]
     if key_id:
         cmd += ["--local-user", key_id]
     if passphrase:
@@ -468,11 +483,12 @@ def upload_bundle_to_central(bundle_zip: Path, deployment_name: str, username: s
         with urllib.request.urlopen(sreq, timeout=60) as resp:
             payload = json.loads(resp.read().decode("utf-8"))
         state = payload.get("deploymentState", "UNKNOWN")
+        errors = {k: v for k, v in (payload.get("errors") or {}).items() if v}
         print(f"[luta-core] Poll #{attempt}: deploymentState={state}")
-        if state in ("PUBLISHED", "VALIDATED"):
-            print(f"[luta-core] Deployment {deployment_id} reached {state}.")
+        if state in ("PUBLISHED", "VALIDATED") or (state == "PUBLISHING" and not errors):
+            print(f"[luta-core] Deployment {deployment_id} reached {state} with 0 validation errors.")
             return
-        if state == "FAILED":
+        if state == "FAILED" or errors:
             raise RuntimeError(f"Maven Central deployment FAILED:\n{json.dumps(payload, indent=2)}")
 
     raise TimeoutError(f"Timed out waiting for Maven Central deployment {deployment_id}")
@@ -480,17 +496,29 @@ def upload_bundle_to_central(bundle_zip: Path, deployment_name: str, username: s
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Package Luta's 3 modified Compose UI web modules.")
-    parser.add_argument("--source-repo", required=True, type=Path, help="Local Maven repo containing core/ publications")
+    parser.add_argument("--source-repo", type=Path, help="Local Maven repo containing core/ publications")
     parser.add_argument("--source-version", default="1.10.1-luta-SNAPSHOT", help="Source version emitted by core/gradlew")
     parser.add_argument("--compose-version", default="1.10.1", help="Upstream Compose Multiplatform version for untouched deps")
     parser.add_argument("--group", default="io.github.aryapreetam.luta", help="Target Maven groupId")
     parser.add_argument("--version", required=True, help="Target release version (e.g. 0.0.1)")
-    parser.add_argument("--output-dir", required=True, type=Path, help="Staging Maven repository output directory")
+    parser.add_argument("--output-dir", type=Path, help="Staging Maven repository output directory")
     parser.add_argument("--install-local", action="store_true", help="Copy packaged artifacts into ~/.m2/repository")
     parser.add_argument("--sign", action="store_true", help="Sign artifacts with GPG (.asc)")
     parser.add_argument("--bundle", type=Path, default=None, help="Output Maven Central Portal bundle .zip path")
     parser.add_argument("--upload", action="store_true", help="Upload bundle to Maven Central Portal (requires --bundle)")
+    parser.add_argument("--upload-only", type=Path, default=None, help="Upload an already-built bundle .zip without repackaging")
     args = parser.parse_args()
+
+    if args.upload_only:
+        username = os.environ.get("MAVEN_CENTRAL_USERNAME") or os.environ.get("ORG_GRADLE_PROJECT_mavenCentralUsername")
+        password = os.environ.get("MAVEN_CENTRAL_PASSWORD") or os.environ.get("ORG_GRADLE_PROJECT_mavenCentralPassword")
+        if not username or not password:
+            raise RuntimeError("MAVEN_CENTRAL_USERNAME and MAVEN_CENTRAL_PASSWORD must be set for --upload-only")
+        upload_bundle_to_central(args.upload_only.resolve(), f"luta-core-{args.version}", username, password)
+        return 0
+
+    if not args.source_repo or not args.output_dir:
+        parser.error("--source-repo and --output-dir are required unless --upload-only is specified")
 
     staging_dir: Path = args.output_dir.resolve()
     if staging_dir.exists():
@@ -575,9 +603,10 @@ def main() -> int:
     # 4. Optional GPG signing
     if args.sign:
         passphrase = os.environ.get("SIGNING_PASSWORD") or os.environ.get("ORG_GRADLE_PROJECT_signingInMemoryKeyPassword")
-        key_id = os.environ.get("SIGNING_KEY_ID") or os.environ.get("ORG_GRADLE_PROJECT_signingInMemoryKeyId")
+        raw_key_id = os.environ.get("SIGNING_KEY_ID") or os.environ.get("ORG_GRADLE_PROJECT_signingInMemoryKeyId")
+        resolved_key_id = resolve_signing_key(raw_key_id)
         for f in signable_files:
-            sign_file(f, passphrase=passphrase, key_id=key_id)
+            sign_file(f, passphrase=passphrase, key_id=resolved_key_id)
         print(f"[luta-core] GPG-signed {len(signable_files)} files.")
 
     # 5. Optional install into ~/.m2/repository
