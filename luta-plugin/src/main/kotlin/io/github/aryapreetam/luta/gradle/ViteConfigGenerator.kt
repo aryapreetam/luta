@@ -12,7 +12,8 @@ object ViteConfigGenerator {
         srcDir: File,
         compileTaskPath: String,
         port: Int = 5173,
-        ipcPort: Int? = null
+        ipcPort: Int? = null,
+        entryFile: File? = null
     ) {
         outputConfigFile.parentFile.mkdirs()
         val projectRootPath = projectRootDir.absolutePath.replace('\\', '/')
@@ -22,6 +23,11 @@ object ViteConfigGenerator {
         val isWindows = System.getProperty("os.name").lowercase().contains("windows")
         val gradlewFileName = if (isWindows) "gradlew.bat" else "gradlew"
         val gradlewPath = rootDir.resolve(gradlewFileName).absolutePath.replace('\\', '/')
+        val isJsTarget = compileTaskPath.contains("KotlinJs", ignoreCase = true) || outputDirPath.contains("/js/")
+        val normalizedEntryPath = entryFile?.absolutePath?.replace('\\', '/') ?: ""
+        val entryPath = if (normalizedEntryPath.isNotEmpty()) {
+            "/@fs" + if (normalizedEntryPath.startsWith("/")) normalizedEntryPath else "/$normalizedEntryPath"
+        } else ""
 
         val content = """
             import { fileURLToPath } from 'url';
@@ -69,66 +75,59 @@ object ViteConfigGenerator {
                     let isCompiling = false;
                     let isDirty = false;
                     let lastReloadTime = 0;
+                    let reloadTimer = null;
                     let start = 0;
 
                     function notifyReload() {
                       const now = Date.now();
-                      if (now - lastReloadTime < 250) {
+                      if (now - lastReloadTime < 50) {
+                        clearTimeout(reloadTimer);
+                        reloadTimer = setTimeout(notifyReload, 50 - (now - lastReloadTime));
                         return;
                       }
                       lastReloadTime = now;
-                      if (server.moduleGraph && typeof server.moduleGraph.invalidateAll === 'function') {
-                        server.moduleGraph.invalidateAll();
-                      }
-                      server.ws.send({ type: 'full-reload', path: '*' });
-                    }
-
-                    function waitForOutputsAndReload() {
-                      const maxWaitMs = 1500;
-                      const pollInterval = 25;
-                      let elapsed = 0;
-
-                      function checkFiles() {
-                        try {
-                          const files = fs.readdirSync(kotlinDir);
-                          const targetFiles = files.filter(f => f.endsWith('.mjs') || f.endsWith('.wasm') || f.endsWith('.js'));
-                          const allValid = targetFiles.length > 0 && targetFiles.every(f => {
-                            try {
-                              const stat = fs.statSync(path.join(kotlinDir, f));
-                              return stat.size > 0;
-                            } catch (_) {
-                              return false;
+                      try {
+                        const outFiles = fs.readdirSync(kotlinDir);
+                        for (const f of outFiles) {
+                          const fullPath = path.join(kotlinDir, f);
+                          if (server.environments && server.environments.client && server.environments.client.moduleGraph) {
+                            if (typeof server.environments.client.moduleGraph.onFileChange === 'function') {
+                              server.environments.client.moduleGraph.onFileChange(fullPath);
                             }
-                          });
-
-                          if (allValid || elapsed >= maxWaitMs) {
-                            setTimeout(notifyReload, 30);
-                          } else {
-                            elapsed += pollInterval;
-                            setTimeout(checkFiles, pollInterval);
                           }
-                        } catch (_) {
-                          if (elapsed >= maxWaitMs) {
-                            setTimeout(notifyReload, 30);
-                          } else {
-                            elapsed += pollInterval;
-                            setTimeout(checkFiles, pollInterval);
+                          if (server.moduleGraph && typeof server.moduleGraph.onFileChange === 'function') {
+                            server.moduleGraph.onFileChange(fullPath);
                           }
                         }
+                      } catch (_) {}
+                      if (server.environments && server.environments.client && server.environments.client.moduleGraph) {
+                        server.environments.client.moduleGraph.invalidateAll();
                       }
-
-                      checkFiles();
+                      if (server.moduleGraph) {
+                        if (typeof server.moduleGraph.invalidateAll === 'function') {
+                          server.moduleGraph.invalidateAll();
+                        }
+                      }
+                      console.log(`[luta-watcher ${'$'}{new Date().toISOString()}] notifyReload called! Sending luta:hmr-update...`);
+                      ${if (isJsTarget && entryPath.isNotEmpty()) """
+                      server.ws.send({
+                        type: 'custom',
+                        event: 'luta:hmr-update',
+                        data: { entryPath: '$entryPath' }
+                      });
+                      """ else """
+                      server.ws.send({ type: 'full-reload', path: '*' });
+                      """}
                     }
 
                     function onCompileFinished(success) {
                       isCompiling = false;
+                      if (success) {
+                        notifyReload();
+                      }
                       if (isDirty) {
                         isDirty = false;
                         scheduleCompile();
-                        return;
-                      }
-                      if (success) {
-                        waitForOutputsAndReload();
                       }
                     }
 
@@ -227,7 +226,7 @@ object ViteConfigGenerator {
                         return;
                       }
                       clearTimeout(debounceTimer);
-                      debounceTimer = setTimeout(runCompile, 80);
+                      debounceTimer = setTimeout(runCompile, 120);
                     }
 
                     server.watcher.add(srcDir);
@@ -341,15 +340,36 @@ object ViteConfigGenerator {
         val entryPath = "/@fs" + if (normalizedPath.startsWith("/")) normalizedPath else "/$normalizedPath"
         val templateHtml = resourcesDir?.resolve("index.html")?.takeIf { it.exists() }
 
+        val hmrScript = """
+            <script type="module">
+                import "$entryPath";
+
+                if (import.meta.hot) {
+                    import.meta.hot.on('luta:hmr-update', async (data) => {
+                        const target = (data && data.entryPath) || "$entryPath";
+                        console.log(`[luta-hmr ${'$'}{new Date().toISOString()}] In-place swap initiated for:`, target);
+                        try {
+                            const mod = await import(/* @vite-ignore */ (target + '?t=' + Date.now()));
+                            console.log(`[luta-hmr ${'$'}{new Date().toISOString()}] In-place swap completed successfully. Root innerText:`, document.getElementById('root')?.innerText);
+                        } catch (err) {
+                            console.error('[luta-hmr] Swap failed, falling back to full-reload:', err);
+                            window.location.reload();
+                        }
+                    });
+                }
+            </script>
+        """.trimIndent()
+
         if (templateHtml != null) {
             val original = templateHtml.readText()
             val scriptRegex = Regex("""<script[^>]*src=["'][^"']*["'][^>]*></script>""", RegexOption.IGNORE_CASE)
+            val quotedScript = java.util.regex.Matcher.quoteReplacement(hmrScript)
             val updated = if (scriptRegex.containsMatchIn(original)) {
-                scriptRegex.replace(original, """<script type="module" src="$entryPath"></script>""")
+                scriptRegex.replace(original, quotedScript)
             } else if (original.contains("</body>", ignoreCase = true)) {
-                original.replace(Regex("</body>", RegexOption.IGNORE_CASE), "    <script type=\"module\" src=\"$entryPath\"></script>\n</body>")
+                original.replace(Regex("</body>", RegexOption.IGNORE_CASE), "    $quotedScript\n</body>")
             } else {
-                original + "\n<script type=\"module\" src=\"$entryPath\"></script>"
+                original + "\n" + hmrScript
             }
             outputHtmlFile.writeText(updated)
         } else {
@@ -376,7 +396,7 @@ object ViteConfigGenerator {
                 </head>
                 <body>
                     <div id="root"></div>
-                    <script type="module" src="$entryPath"></script>
+                    $hmrScript
                 </body>
                 </html>
             """.trimIndent()

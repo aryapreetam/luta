@@ -10,4 +10,5 @@ local.properties
 *yarn.lock
 AGENTS.md
 TODO.md
-/docs-to-ignore/
+docs-to-ignore
+docs-to-ignore/**

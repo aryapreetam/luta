@@ -110,7 +110,7 @@ abstract class HotRunTargetTask @Inject constructor(
                 try {
                     val build = conn.newBuild()
                     build.forTasks(taskPath)
-                    build.withArguments("-Dorg.gradle.parallel=true", "-Dorg.gradle.caching=true")
+                    build.withArguments("-Dorg.gradle.parallel=true", "-Dorg.gradle.caching=false")
                     build.setStandardOutput(TeeOutputStream(System.out, outBuffer))
                     build.setStandardError(TeeOutputStream(System.err, errBuffer))
                     build.run()
@@ -193,7 +193,8 @@ abstract class HotRunTargetTask @Inject constructor(
                 srcDir = srcDir,
                 compileTaskPath = taskPath,
                 port = allocatedPort,
-                ipcPort = ipcPort
+                ipcPort = ipcPort,
+                entryFile = entryFile
             )
             generatedConfig
         }
