@@ -2,7 +2,7 @@
 
 Zero-Skiko native HTML DOM and SVG rendering engine for JetBrains Compose Multiplatform on the Web (`wasmJs` and `js`).
 
-Standard Compose Multiplatform for Web compiles Skia to WebAssembly (`skiko.wasm`, ~6–8 MB) and draws into a single `<canvas>` element. Luta replaces Skia on web targets with native HTML elements (`<div>`, `<span>`, `<button>`, `<input>`, `<svg>`), while keeping your Android, iOS, and Desktop targets untouched.
+Standard Compose Multiplatform for Web ships the Skia WebAssembly runtime (`skiko.wasm` + `skiko.mjs`, ~8.8 MiB uncompressed / ~3.2 MiB gzipped before app code) and draws into a single `<canvas>` element. Luta replaces Skia on web targets with native HTML elements (`<div>`, `<span>`, `<button>`, `<input>`, `<svg>`), while keeping your Android, iOS, and Desktop targets untouched.
 
 - Compiles standard `commonMain` Compose UI (`Box`, `Row`, `Column`, `BasicText`, `Material 3`) directly to HTML DOM and inline SVG.
 - Excludes `org.jetbrains.skiko` strictly on web configurations (`wasmJs*`, `js*`); Android, iOS, and Desktop builds remain on upstream Compose.
@@ -13,15 +13,19 @@ Standard Compose Multiplatform for Web compiles Skia to WebAssembly (`skiko.wasm
 
 ## Measured Baseline (`samples/starter`)
 
-Measured in headless Chromium on the minimal starter app ([`samples/starter`](samples/starter)):
+Measured directly on [`samples/starter`](samples/starter) (Compose Multiplatform `1.10.1`, Kotlin `2.3.21`):
 
-| Metric | Luta (`wasmJs`) | Standard Compose Wasm (Skia) |
+| Metric | Luta (`Engine.DOM`, `wasmJs`) | CMP `1.10.1` Skiko Runtime Alone (`Engine.CANVAS`) |
 | :--- | :--- | :--- |
-| Uncompressed `.wasm` | 861 KiB | ~6,500 KiB |
-| Gzipped `.wasm` | 288 KiB | ~2,100 KiB |
-| `skiko.wasm` | **0 KB (excluded)** | ~4,200 KiB |
-| First Contentful Paint (FCP) | < 0.3s | 1.8s – 3.2s |
-| Lighthouse (Perf / A11y / Best Practices / SEO) | 98 / 98 / 96 / 90 | 34–58 / 40–55 / 78 / 0 |
+| `skiko.wasm` | **0 KB (excluded)** | 8,440 KiB (3,208 KiB gzipped) |
+| `skiko.mjs` | **0 KB (excluded)** | 618 KiB (68 KiB gzipped) |
+| App `.wasm` | 861 KiB (288 KiB gzipped) | *(plus compiled app `.wasm`)* |
+| App `.js` | 16.6 KiB (5.0 KiB gzipped) | *(plus compiled app `.js`)* |
+| **Total shipped `.wasm` + `.js`** | **878 KiB (293 KiB gzipped)** | **9,058 KiB+ (3,276 KiB+ gzipped)** |
+
+Headless Chromium Lighthouse audit on `samples/starter` (`Engine.DOM`):
+- **Scores:** Performance `98` · Accessibility `98` · Best Practices `96` · SEO `90`
+- **Core Web Vitals:** FCP `0.3s` (`299 ms`) · TBT `20 ms` · CLS `0`
 
 ---
 
@@ -121,7 +125,7 @@ luta {
 
 ## Current Scope & Limitations (`0.0.1`)
 
-- **Tested toolchain:** Kotlin `2.3.21`, Compose Multiplatform `1.10.1`, Gradle `9.3.1`, JDK 17+.
+- **Compose Multiplatform version:** `0.0.1` targets **Compose Multiplatform `1.10.1` only** (built against `compose-multiplatform-core` `1.10.1`; verified on Kotlin `2.3.21`, Gradle `9.3.1`, JDK 17+). Other Compose Multiplatform versions are not supported in `0.0.1`.
 - **Layout model:** `0.0.1` emits coordinate-positioned DOM nodes (`translate3d`). Native CSS Flexbox mapping for `Row`/`Column`/`Box` is scheduled next.
 - **State preservation on HMR:** `rememberSaveable` state persists across in-place JS swaps; plain `remember` state resets on remount.
 - **Dev server requirement:** Vite tasks (`hotRunJs`, `hotRunWasm`, `wasmJsViteRun`, `wasmJsViteDistribution`) require Node.js (`npx`) on `PATH`. Standard Gradle tasks (`wasmJsBrowserDistribution`, `jsBrowserDistribution`) do not.

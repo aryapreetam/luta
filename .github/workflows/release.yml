@@ -50,27 +50,34 @@ jobs:
         run: |
           LIB_GROUP=$(grep '^libGroup=' gradle.properties | cut -d'=' -f2 | tr -d '\r')
           LIB_VERSION=$(grep '^libVersion=' gradle.properties | cut -d'=' -f2 | tr -d '\r')
-          COMPOSE_VERSION=$(grep '^compose = ' gradle/libs.versions.toml | sed 's/.*"\\([^"]*\\)".*/\\1/' | tr -d '\r')
+          COMPOSE_VERSION=$(grep '^compose = ' gradle/libs.versions.toml | cut -d'"' -f2 | tr -d '\r')
           echo "group=${LIB_GROUP}" >> "$GITHUB_OUTPUT"
           echo "version=${LIB_VERSION}" >> "$GITHUB_OUTPUT"
           echo "compose_version=${COMPOSE_VERSION}" >> "$GITHUB_OUTPUT"
           echo "Release coordinates: ${LIB_GROUP}:*:${LIB_VERSION} (Compose ${COMPOSE_VERSION})"
 
       - name: Import GPG key for core artifact signing
-        if: ${{ inputs.publish_core != false }}
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.publish_core != false }}
         env:
           GPG_KEY_CONTENTS: ${{ secrets.GPG_KEY_CONTENTS }}
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
         run: |
-          printf '%s' "$GPG_KEY_CONTENTS" | gpg --batch --import
+          if printf '%s' "$GPG_KEY_CONTENTS" | grep -q "BEGIN PGP"; then
+            printf '%s' "$GPG_KEY_CONTENTS" | gpg --batch --yes --no-tty --pinentry-mode loopback --passphrase "$SIGNING_PASSWORD" --import
+          else
+            printf '%s' "$GPG_KEY_CONTENTS" | base64 -d | gpg --batch --yes --no-tty --pinentry-mode loopback --passphrase "$SIGNING_PASSWORD" --import
+          fi
 
-      - name: Build and publish core web engine artifacts to Maven Central
-        if: ${{ inputs.publish_core != false }}
+      - name: Build, package, and sign core web engine artifacts
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.publish_core != false }}
         env:
-          MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
-          MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
           SIGNING_KEY_ID: ${{ secrets.SIGNING_KEY_ID }}
           SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
         run: |
+          if [ -n "${ANDROID_HOME:-}" ] && [ ! -d "$ANDROID_HOME/platforms/android-33" ]; then
+            echo "Installing Android SDK platform android-33 required by compose-multiplatform-core..."
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-33" >/dev/null
+          fi
           CORE_TEMP_M2="${RUNNER_TEMP}/luta-core-raw-m2"
           mkdir -p "$CORE_TEMP_M2"
           (
@@ -82,8 +89,9 @@ jobs:
               :compose:ui:ui-graphics:publishWasmJsPublicationToMavenLocal \
               :compose:ui:ui-text:publishJsPublicationToMavenLocal \
               :compose:ui:ui-text:publishWasmJsPublicationToMavenLocal \
+              --max-workers=2 \
               -Dmaven.repo.local="$CORE_TEMP_M2" \
-              -Dorg.gradle.jvmargs="-Xmx8g -XX:+UseParallelGC" \
+              -Dorg.gradle.jvmargs="-Xmx6g -XX:+UseParallelGC -Dkotlin.daemon.jvm.options=-Xmx3g,-XX:MaxMetaspaceSize=1g -Dlint.nullness.ignore-deprecated=true -Dorg.gradle.configuration-cache.internal.load-after-store=false" \
               -Pjetbrains.publication.version.COMPOSE=1.10.1-luta-SNAPSHOT
           )
           python3 scripts/package-core-web.py \
@@ -95,8 +103,7 @@ jobs:
             --output-dir "${RUNNER_TEMP}/luta-core-staging" \
             --install-local \
             --sign \
-            --bundle "${RUNNER_TEMP}/luta-core-bundle-${{ steps.meta.outputs.version }}.zip" \
-            --upload
+            --bundle "${RUNNER_TEMP}/luta-core-bundle-${{ steps.meta.outputs.version }}.zip"
 
       - name: Verify starter production Wasm distribution has 0 KB Skiko
         run: |
@@ -109,6 +116,16 @@ jobs:
           WASM_FILE=$(find samples/starter/build/dist/wasmJs/productionExecutable -name "*.wasm" | head -n 1)
           GZIP_BYTES=$(gzip -c "$WASM_FILE" | wc -c)
           echo "Verified 0 KB skiko.wasm. Gzipped Wasm payload: ${GZIP_BYTES} bytes."
+
+      - name: Upload core web engine bundle to Maven Central
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.publish_core != false }}
+        env:
+          MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+        run: |
+          python3 scripts/package-core-web.py \
+            --version "${{ steps.meta.outputs.version }}" \
+            --upload-only "${RUNNER_TEMP}/luta-core-bundle-${{ steps.meta.outputs.version }}.zip"
 
       - name: Publish luta-gradle-plugin to Maven Central
         run: ./gradlew -p luta-plugin publishAndReleaseToMavenCentral --no-configuration-cache
