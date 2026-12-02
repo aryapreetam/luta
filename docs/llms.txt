@@ -1,0 +1,98 @@
+# Luta
+
+> Zero-Skiko native HTML DOM and SVG rendering engine for JetBrains Compose Multiplatform on Web (`wasmJs` and `js`). Replaces Skia `<canvas>` (`skiko.wasm`) on web targets while leaving Android, iOS, and Desktop targets on upstream Compose.
+
+---
+
+## 1. Coordinates & Compatibility
+
+- **Gradle Plugin:** `id("io.github.aryapreetam.luta") version "0.0.1"` (`io.github.aryapreetam.luta:luta-gradle-plugin:0.0.1` + `.gradle.plugin` marker on Maven Central)
+- **Substituted Web Engine Modules (automatic):**
+  - `io.github.aryapreetam.luta:ui:0.0.1` (`ui-wasm-js`, `ui-js`)
+  - `io.github.aryapreetam.luta:ui-graphics:0.0.1` (`ui-graphics-wasm-js`, `ui-graphics-js`)
+  - `io.github.aryapreetam.luta:ui-text:0.0.1` (`ui-text-wasm-js`, `ui-text-js`)
+- **Required Toolchain:** Compose Multiplatform `1.10.1`, Kotlin `2.3.21`, JDK `17+`, Gradle `8.x` / `9.x`.
+
+---
+
+## 2. Minimal Setup
+
+`settings.gradle.kts`:
+
+```kotlin
+pluginManagement {
+  repositories {
+    gradlePluginPortal()
+    mavenCentral()
+    google()
+  }
+}
+
+dependencyResolutionManagement {
+  repositories {
+    mavenCentral()
+    google()
+  }
+}
+```
+
+`build.gradle.kts`:
+
+```kotlin
+import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
+
+plugins {
+  kotlin("multiplatform") version "2.3.21"
+  id("org.jetbrains.compose") version "1.10.1"
+  id("org.jetbrains.kotlin.plugin.compose") version "2.3.21"
+  id("io.github.aryapreetam.luta") version "0.0.1"
+}
+
+kotlin {
+  @OptIn(ExperimentalWasmDsl::class)
+  wasmJs {
+    browser()
+    binaries.executable()
+  }
+  js {
+    browser()
+    binaries.executable()
+  }
+  sourceSets {
+    commonMain.dependencies {
+      implementation(compose.runtime)
+      implementation(compose.foundation)
+      implementation(compose.ui)
+    }
+  }
+}
+```
+
+---
+
+## 3. Configuration DSL
+
+```kotlin
+import io.github.aryapreetam.luta.gradle.Engine
+import io.github.aryapreetam.luta.gradle.ReloadMode
+
+luta {
+  engine.set(Engine.DOM) // or Engine.CANVAS (disables Luta, retains Skiko)
+  devServer {            // valid only when engine == Engine.DOM
+    reloadMode.set(ReloadMode.HMR) // HMR | FULL_RELOAD | DISABLED
+    port.set(5173)
+    viteVersion.set("8.3.4")
+  }
+}
+```
+
+---
+
+## 4. Tasks & Behavior
+
+- `./gradlew hotRunJs` — Kotlin/JS + Vite 8 watcher with in-place ES module swap preserving `rememberSaveable` state.
+- `./gradlew hotRunWasm` — Kotlin/Wasm + Vite 8 watcher (full page reload on recompile).
+- `./gradlew wasmJsViteRun` — Static Vite 8 serve of dev Wasm output without file watching.
+- `./gradlew wasmJsBrowserDistribution` / `./gradlew wasmJsViteDistribution` — Production Wasm builds with `0 KB skiko.wasm`.
+- `Modifier.testTag("id")` emits `data-testid="id"` directly on rendered HTML nodes.
+- Non-web configurations (`android*`, `ios*`, `jvm*`, metadata) are never modified.

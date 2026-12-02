@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="26 26 948 948" fill="none" role="img" aria-label="Luta logo">
+  <defs>
+    <linearGradient id="luta-logo-grad" x1="860" y1="120" x2="140" y2="880" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1FC2FF"/>
+      <stop offset="28%" stop-color="#2B9DFB"/>
+      <stop offset="56%" stop-color="#4B72FF"/>
+      <stop offset="82%" stop-color="#6F56FA"/>
+      <stop offset="100%" stop-color="#8B4CF7"/>
+    </linearGradient>
+  </defs>
+  <path d="M 491.37 73.05 Q 500 68 508.63 73.05 L 860.73 278.95 Q 869.36 284 869.36 294 L 869.36 706 Q 869.36 716 860.73 721.05 L 508.63 926.95 Q 500 932 491.37 926.95 L 139.27 721.05 Q 130.64 716 130.64 706 L 130.64 294 Q 130.64 284 139.27 278.95 Z" fill="none" stroke="url(#luta-logo-grad)" stroke-width="32" stroke-linejoin="round"/>
+  <g fill="none" stroke="url(#luta-logo-grad)" stroke-width="20" stroke-linecap="round">
+    <line x1="500" y1="74" x2="500" y2="228"/>
+    <line x1="864.18" y1="287.03" x2="732.56" y2="364"/>
+    <line x1="864.18" y1="712.97" x2="732.56" y2="636"/>
+    <line x1="500" y1="926" x2="500" y2="772"/>
+    <line x1="135.82" y1="712.97" x2="267.44" y2="636"/>
+    <line x1="135.82" y1="287.03" x2="267.44" y2="364"/>
+  </g>
+  <g fill="none" stroke="url(#luta-logo-grad)" stroke-width="15" stroke-linecap="round">
+    <line x1="500" y1="228" x2="500" y2="388.88"/>
+    <line x1="500" y1="772" x2="500" y2="630.24"/>
+  </g>
+  <path d="M 500 228 Q 606.98 312.32 732.56 364 Q 713.96 500 732.56 636 Q 606.98 687.68 500 772 Q 393.02 687.68 267.44 636 Q 286.04 500 267.44 364 Q 393.02 312.32 500 228 Z" fill="none" stroke="url(#luta-logo-grad)" stroke-width="18.5" stroke-linejoin="round"/>
+  <g transform="translate(500 500) scale(1.22) translate(-500 -500)">
+    <g fill="none" stroke="url(#luta-logo-grad)" stroke-width="14.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M 520 466 L 574 434 L 574 392 L 554 376"/>
+      <path d="M 480 466 L 426 434 L 426 392 L 446 376"/>
+      <path d="M 526 480 L 610 452 L 610 404"/>
+      <path d="M 474 480 L 390 452 L 390 404"/>
+      <path d="M 524 496 L 610 524 L 610 574"/>
+      <path d="M 476 496 L 390 524 L 390 574"/>
+      <path d="M 516 508 L 576 544 L 576 588 L 554 606"/>
+      <path d="M 484 508 L 424 544 L 424 588 L 446 606"/>
+    </g>
+    <path d="M 496.55 406.03 Q 500 404 503.45 406.03 L 530.55 421.97 Q 534 424 534.38 427.98 L 537.62 462.02 Q 538 466 535.78 469.33 L 520.22 492.67 Q 518 496 514 496 L 486 496 Q 482 496 479.78 492.67 L 464.22 469.33 Q 462 466 462.38 462.02 L 465.62 427.98 Q 466 424 469.45 421.97 Z" fill="url(#luta-logo-grad)"/>
+    <path d="M 497.4 497.5 Q 500 496 502.6 497.5 L 535.51 516.5 Q 538.1 518 538.1 521 L 538.1 559 Q 538.1 562 535.51 563.5 L 502.6 582.5 Q 500 584 497.4 582.5 L 464.49 563.5 Q 461.9 562 461.9 559 L 461.9 521 Q 461.9 518 464.49 516.5 Z" fill="none" stroke="url(#luta-logo-grad)" stroke-width="16.5" stroke-linejoin="round"/>
+  </g>
+</svg>

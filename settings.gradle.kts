@@ -37,3 +37,4 @@ plugins {
 }
 
 include(":samples:starter")
+include(":samples:demo")

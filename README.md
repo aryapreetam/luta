@@ -1,6 +1,28 @@
-# Luta
+<h1 align="center">
+  <img src="docs/assets/logo.svg" width="42" height="42" alt="Luta Logo" align="absmiddle"/>&nbsp;Luta
+</h1>
 
-Zero-Skiko native HTML DOM and SVG rendering engine for JetBrains Compose Multiplatform on the Web (`wasmJs` and `js`).
+<p align="center">Zero-Skiko native HTML DOM and SVG rendering engine for JetBrains Compose Multiplatform on the Web (<code>wasmJs</code> and <code>js</code>).</p>
+
+<p align="center">
+  <a href="https://github.com/aryapreetam/luta/actions/workflows/release.yml">
+    <img src="https://github.com/aryapreetam/luta/actions/workflows/release.yml/badge.svg" alt="Release status">
+  </a>
+  <a href="https://central.sonatype.com/artifact/io.github.aryapreetam.luta/luta-gradle-plugin">
+    <img src="https://img.shields.io/maven-central/v/io.github.aryapreetam.luta/luta-gradle-plugin?label=Maven%20Central&color=blue" alt="Maven Central Version">
+  </a>
+  <a href="https://kotlinlang.org/docs/components-stability.html">
+    <img src="https://kotl.in/badges/experimental.svg" alt="Kotlin Experimental">
+  </a>
+</p>
+
+<p align="center">
+  <a href="https://aryapreetam.github.io/luta/demo/">Live Wasm Demo</a> |
+  <a href="https://aryapreetam.github.io/luta/getting-started/quickstart/">Quickstart</a> |
+  <a href="https://aryapreetam.github.io/luta/configuration/gradle-plugin/">Gradle Plugin DSL</a> |
+  <a href="https://aryapreetam.github.io/luta/reference/architecture/">Architecture</a> |
+  <a href="https://aryapreetam.github.io/luta/reference/benchmarks/">Benchmarks</a>
+</p>
 
 Standard Compose Multiplatform for Web ships the Skia WebAssembly runtime (`skiko.wasm` + `skiko.mjs`, ~8.8 MiB uncompressed / ~3.2 MiB gzipped before app code) and draws into a single `<canvas>` element. Luta replaces Skia on web targets with native HTML elements (`<div>`, `<span>`, `<button>`, `<input>`, `<svg>`), while keeping your Android, iOS, and Desktop targets untouched.
 
@@ -37,7 +59,7 @@ In your Compose Multiplatform module's `build.gradle.kts`:
 
 ```kotlin
 plugins {
-    id("io.github.aryapreetam.luta") version "0.0.1"
+  id("io.github.aryapreetam.luta") version "0.0.1"
 }
 ```
 
@@ -47,24 +69,24 @@ Configure `wasmJs` (for production) and optionally `js` (for faster local hot re
 
 ```kotlin
 kotlin {
-    @OptIn(ExperimentalWasmDsl::class)
-    wasmJs {
-        browser()
-        binaries.executable()
-    }
+  @OptIn(ExperimentalWasmDsl::class)
+  wasmJs {
+    browser()
+    binaries.executable()
+  }
 
-    js {
-        browser()
-        binaries.executable()
-    }
+  js {
+    browser()
+    binaries.executable()
+  }
 
-    sourceSets {
-        commonMain.dependencies {
-            implementation(compose.runtime)
-            implementation(compose.foundation)
-            implementation(compose.ui)
-        }
+  sourceSets {
+    commonMain.dependencies {
+      implementation(compose.runtime)
+      implementation(compose.foundation)
+      implementation(compose.ui)
     }
+  }
 }
 ```
 
@@ -102,16 +124,16 @@ import io.github.aryapreetam.luta.gradle.Engine
 import io.github.aryapreetam.luta.gradle.ReloadMode
 
 luta {
-    // Engine.DOM (default) or Engine.CANVAS (disables Luta and keeps Skiko)
-    engine.set(Engine.DOM)
+  // Engine.DOM (default) or Engine.CANVAS (disables Luta and keeps Skiko)
+  engine.set(Engine.DOM)
 
-    // Optional — only valid when engine is Engine.DOM
-    devServer {
-        // HMR (default), FULL_RELOAD, or DISABLED (pure DOM engine mode)
-        reloadMode.set(ReloadMode.HMR)
-        port.set(5173)
-        viteVersion.set("8.3.4")
-    }
+  // Optional — only valid when engine is Engine.DOM
+  devServer {
+    // HMR (default), FULL_RELOAD, or DISABLED (pure DOM engine mode)
+    reloadMode.set(ReloadMode.HMR)
+    port.set(5173)
+    viteVersion.set("8.3.4")
+  }
 }
 ```
 

@@ -1,0 +1,49 @@
+/* Monospace typography for code blocks */
+code,
+kbd,
+pre,
+.md-typeset pre code {
+    font-family: "JetBrains Mono", "Monaco", "Courier New", monospace !important;
+}
+
+/* Widescreen content container matching suite convention */
+.md-grid {
+    max-width: 78rem;
+}
+
+/* Embedded live zero-Skiko Wasm demo frame on landing page */
+.md-typeset .demo-embed-shell {
+    border: 1px solid var(--md-default-fg-color--lightest, rgba(128, 128, 128, 0.25));
+    border-radius: 10px;
+    overflow: hidden;
+    margin: 1.25rem 0;
+    background: #f8fafc;
+}
+
+.md-typeset .demo-embed-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0.55rem 0.9rem;
+    font-size: 0.8rem;
+    background: var(--md-code-bg-color);
+    border-bottom: 1px solid var(--md-default-fg-color--lightest, rgba(128, 128, 128, 0.2));
+}
+
+.md-typeset .demo-embed-frame {
+    display: block;
+    width: 100%;
+    height: 440px;
+    border: 0;
+    background: #f8fafc;
+}
+
+/* Action links bar on landing page */
+.md-typeset .hero-links {
+    text-align: center;
+    margin: 1rem 0 1.25rem;
+}
+
+.md-typeset .hero-links a {
+    font-weight: 600;
+}

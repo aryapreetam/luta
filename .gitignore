@@ -12,3 +12,6 @@ AGENTS.md
 TODO.md
 docs-to-ignore
 docs-to-ignore/**
+site/
+__pycache__/
+*.pyc
