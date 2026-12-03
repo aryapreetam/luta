@@ -1,8 +1,115 @@
 package io.github.aryapreetam.luta.gradle
 
 import java.io.File
+import java.nio.file.Files
 
 object ViteConfigGenerator {
+
+    /**
+     * Deletes [dir] and its children without following symbolic links, so staging symlinks
+     * into Vite's `public/` directory never delete files inside `processedResources/`.
+     */
+    private fun deleteDirectorySafely(dir: File) {
+        val dirPath = dir.toPath()
+        if (!Files.exists(dirPath, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return
+        if (Files.isSymbolicLink(dirPath) || !Files.isDirectory(dirPath, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+            Files.deleteIfExists(dirPath)
+            return
+        }
+        Files.list(dirPath).use { stream ->
+            stream.forEach { child ->
+                if (Files.isSymbolicLink(child)) {
+                    Files.deleteIfExists(child)
+                } else {
+                    deleteDirectorySafely(child.toFile())
+                }
+            }
+        }
+        Files.deleteIfExists(dirPath)
+    }
+
+    /**
+     * Stages static and processed Compose resources into Vite's [publicDir] while excluding
+     * `index.html` (so it never shadows the generated Vite entry HTML or overwrites `dist/index.html`)
+     * and any stale Skiko filenames. Uses symbolic links when supported and falls back to copying.
+     */
+    fun syncPublicDir(
+        sourceDir: File?,
+        publicDir: File,
+        excludedNames: Set<String> = emptySet()
+    ): File? {
+        if (sourceDir == null || !sourceDir.exists() || !sourceDir.isDirectory) {
+            deleteDirectorySafely(publicDir)
+            return null
+        }
+
+        deleteDirectorySafely(publicDir)
+        publicDir.mkdirs()
+
+        val exclusions = excludedNames + "index.html"
+        val entries = sourceDir.listFiles().orEmpty()
+        var stagedAny = false
+
+        for (entry in entries) {
+            if (entry.name in exclusions) continue
+            val target = publicDir.resolve(entry.name)
+            try {
+                Files.createSymbolicLink(target.toPath(), entry.toPath().toAbsolutePath())
+            } catch (_: Exception) {
+                if (entry.isDirectory) {
+                    entry.copyRecursively(target, overwrite = true)
+                } else {
+                    entry.copyTo(target, overwrite = true)
+                }
+            }
+            stagedAny = true
+        }
+
+        return if (stagedAny) publicDir else null
+    }
+
+    private fun kgpAliasResolutionSnippet(nodeModulesDir: File?): String {
+        val nodeModulesPath = nodeModulesDir?.absolutePath?.replace('\\', '/') ?: return """
+            const kgpAliases = [];
+        """.trimIndent()
+
+        return """
+            const kgpNodeModules = '$nodeModulesPath';
+            const kgpAliases = [];
+            if (fs.existsSync(kgpNodeModules)) {
+              const escapeRegExp = (s) => s.replace(/[.*+?^${'$'}{}()|[\]\\]/g, '\\${'$'}&');
+              for (const entry of fs.readdirSync(kgpNodeModules, { withFileTypes: true })) {
+                if (entry.name.startsWith('.')) continue;
+                const entryPath = path.join(kgpNodeModules, entry.name);
+                if (entry.name.startsWith('@') && (entry.isDirectory() || entry.isSymbolicLink())) {
+                  try {
+                    for (const scoped of fs.readdirSync(entryPath, { withFileTypes: true })) {
+                      if (scoped.name.startsWith('.')) continue;
+                      if (!scoped.isDirectory() && !scoped.isSymbolicLink()) continue;
+                      const pkgName = `${'$'}{entry.name}/${'$'}{scoped.name}`;
+                      kgpAliases.push({
+                        find: new RegExp('^' + escapeRegExp(pkgName) + '(${'$'}|/)'),
+                        replacement: path.join(entryPath, scoped.name).replace(/\\/g, '/') + '${'$'}1'
+                      });
+                    }
+                  } catch (_) {}
+                } else if (entry.isDirectory() || entry.isSymbolicLink()) {
+                  kgpAliases.push({
+                    find: new RegExp('^' + escapeRegExp(entry.name) + '(${'$'}|/)'),
+                    replacement: entryPath.replace(/\\/g, '/') + '${'$'}1'
+                  });
+                }
+              }
+            }
+        """.trimIndent()
+    }
+
+    private fun fsAllowList(vararg dirs: File?): String {
+        return dirs.filterNotNull()
+            .map { it.absolutePath.replace('\\', '/') }
+            .distinct()
+            .joinToString(",\n                    ") { "'$it'" }
+    }
 
     fun generateViteConfig(
         outputConfigFile: File,
@@ -14,13 +121,22 @@ object ViteConfigGenerator {
         port: Int = 5173,
         ipcPort: Int? = null,
         entryFile: File? = null,
-        enableHmr: Boolean = false
+        enableHmr: Boolean = false,
+        nodeModulesDir: File? = null,
+        publicDir: File? = null,
+        processedResourcesDir: File? = null
     ) {
         outputConfigFile.parentFile.mkdirs()
-        val projectRootPath = projectRootDir.absolutePath.replace('\\', '/')
         val rootDirPath = rootDir.absolutePath.replace('\\', '/')
         val outputDirPath = outputDir.absolutePath.replace('\\', '/')
         val srcDirPath = srcDir.absolutePath.replace('\\', '/')
+        val publicDirLine = if (publicDir != null) {
+            "              publicDir: '${publicDir.absolutePath.replace('\\', '/')}',"
+        } else {
+            "              publicDir: false,"
+        }
+        val allowEntries = fsAllowList(projectRootDir, outputDir, rootDir, nodeModulesDir, publicDir, processedResourcesDir)
+        val aliasSetup = kgpAliasResolutionSnippet(nodeModulesDir)
         val isWindows = System.getProperty("os.name").lowercase().contains("windows")
         val gradlewFileName = if (isWindows) "gradlew.bat" else "gradlew"
         val gradlewPath = rootDir.resolve(gradlewFileName).absolutePath.replace('\\', '/')
@@ -38,9 +154,14 @@ object ViteConfigGenerator {
             import http from 'http';
 
             const __dirname = path.dirname(fileURLToPath(import.meta.url));
+            ${aliasSetup.replace("\n", "\n            ")}
 
             export default {
               root: __dirname,
+$publicDirLine
+              resolve: {
+                alias: kgpAliases
+              },
               server: {
                 port: $port,
                 strictPort: false,
@@ -56,9 +177,7 @@ object ViteConfigGenerator {
                 },
                 fs: {
                   allow: [
-                    '$projectRootPath',
-                    '$outputDirPath',
-                    '$rootDirPath'
+                    $allowEntries
                   ]
                 },
                 headers: {
@@ -249,30 +368,41 @@ object ViteConfigGenerator {
         projectRootDir: File,
         rootDir: File,
         outputDir: File,
-        port: Int = 5173
+        port: Int = 5173,
+        nodeModulesDir: File? = null,
+        publicDir: File? = null,
+        processedResourcesDir: File? = null
     ) {
         outputConfigFile.parentFile.mkdirs()
-        val projectRootPath = projectRootDir.absolutePath.replace('\\', '/')
-        val rootDirPath = rootDir.absolutePath.replace('\\', '/')
-        val outputDirPath = outputDir.absolutePath.replace('\\', '/')
+        val publicDirLine = if (publicDir != null) {
+            "              publicDir: '${publicDir.absolutePath.replace('\\', '/')}',"
+        } else {
+            "              publicDir: false,"
+        }
+        val allowEntries = fsAllowList(projectRootDir, outputDir, rootDir, nodeModulesDir, publicDir, processedResourcesDir)
+        val aliasSetup = kgpAliasResolutionSnippet(nodeModulesDir)
 
         val content = """
             import { fileURLToPath } from 'url';
             import path from 'path';
+            import fs from 'fs';
 
             const __dirname = path.dirname(fileURLToPath(import.meta.url));
+            ${aliasSetup.replace("\n", "\n            ")}
 
             export default {
               root: __dirname,
+$publicDirLine
+              resolve: {
+                alias: kgpAliases
+              },
               server: {
                 port: $port,
                 strictPort: false,
                 host: 'localhost',
                 fs: {
                   allow: [
-                    '$projectRootPath',
-                    '$outputDirPath',
-                    '$rootDirPath'
+                    $allowEntries
                   ]
                 },
                 headers: {
@@ -292,23 +422,36 @@ object ViteConfigGenerator {
         projectRootDir: File,
         rootDir: File,
         outputDir: File,
-        distDir: File
+        distDir: File,
+        nodeModulesDir: File? = null,
+        publicDir: File? = null,
+        processedResourcesDir: File? = null
     ) {
         outputConfigFile.parentFile.mkdirs()
-        val projectRootPath = projectRootDir.absolutePath.replace('\\', '/')
-        val rootDirPath = rootDir.absolutePath.replace('\\', '/')
-        val outputDirPath = outputDir.absolutePath.replace('\\', '/')
         val distDirPath = distDir.absolutePath.replace('\\', '/')
+        val publicDirLine = if (publicDir != null) {
+            "              publicDir: '${publicDir.absolutePath.replace('\\', '/')}',"
+        } else {
+            "              publicDir: false,"
+        }
+        val allowEntries = fsAllowList(projectRootDir, outputDir, rootDir, nodeModulesDir, publicDir, processedResourcesDir)
+        val aliasSetup = kgpAliasResolutionSnippet(nodeModulesDir)
 
         val content = """
             import { fileURLToPath } from 'url';
             import path from 'path';
+            import fs from 'fs';
 
             const __dirname = path.dirname(fileURLToPath(import.meta.url));
+            ${aliasSetup.replace("\n", "\n            ")}
 
             export default {
               root: __dirname,
+$publicDirLine
               base: './',
+              resolve: {
+                alias: kgpAliases
+              },
               build: {
                 outDir: '$distDirPath',
                 emptyOutDir: true,
@@ -317,9 +460,7 @@ object ViteConfigGenerator {
               server: {
                 fs: {
                   allow: [
-                    '$projectRootPath',
-                    '$outputDirPath',
-                    '$rootDirPath'
+                    $allowEntries
                   ]
                 }
               }

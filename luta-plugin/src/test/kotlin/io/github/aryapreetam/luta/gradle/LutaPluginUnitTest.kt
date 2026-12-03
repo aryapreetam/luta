@@ -118,4 +118,86 @@ class LutaPluginUnitTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun `syncPublicDir stages assets and excludes index html and skiko artifacts`() {
+        val tempDir = Files.createTempDirectory("luta-public-dir-test").toFile()
+        try {
+            val sourceDir = tempDir.resolve("processedResources").apply { mkdirs() }
+            sourceDir.resolve("index.html").writeText("<html>raw</html>")
+            sourceDir.resolve("styles.css").writeText("body { margin: 0; }")
+            sourceDir.resolve("skiko.wasm").writeText("stale")
+            sourceDir.resolve("skiko.mjs").writeText("stale")
+            val composeRes = sourceDir.resolve("composeResources/drawable").apply { mkdirs() }
+            composeRes.resolve("logo.png").writeText("png")
+
+            val publicDir = tempDir.resolve("vite/public")
+            val staged = ViteConfigGenerator.syncPublicDir(
+                sourceDir = sourceDir,
+                publicDir = publicDir,
+                excludedNames = LutaPlugin.SKIKO_STALE_FILENAMES.toSet()
+            )
+
+            assertTrue(staged != null && staged.exists())
+            assertFalse(publicDir.resolve("index.html").exists())
+            assertFalse(publicDir.resolve("skiko.wasm").exists())
+            assertFalse(publicDir.resolve("skiko.mjs").exists())
+            assertTrue(publicDir.resolve("styles.css").exists())
+            assertTrue(publicDir.resolve("composeResources/drawable/logo.png").exists())
+
+            // Re-running syncPublicDir must never delete files inside symlinked source directories
+            val restaged = ViteConfigGenerator.syncPublicDir(
+                sourceDir = sourceDir,
+                publicDir = publicDir,
+                excludedNames = LutaPlugin.SKIKO_STALE_FILENAMES.toSet()
+            )
+            assertTrue(restaged != null && restaged.exists())
+            assertTrue(sourceDir.resolve("composeResources/drawable/logo.png").exists())
+            assertTrue(publicDir.resolve("composeResources/drawable/logo.png").exists())
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `generated Vite configs wire KGP node_modules aliases and publicDir`() {
+        val tempDir = Files.createTempDirectory("luta-vite-npm-test").toFile()
+        try {
+            val outDir = tempDir.resolve("out").apply { mkdirs() }
+            val nodeModulesDir = tempDir.resolve("build/wasm/node_modules").apply { mkdirs() }
+            val publicDir = tempDir.resolve("vite/public").apply { mkdirs() }
+
+            val staticConfig = tempDir.resolve("static/vite.config.mjs")
+            ViteConfigGenerator.generateStaticViteConfig(
+                outputConfigFile = staticConfig,
+                projectRootDir = tempDir,
+                rootDir = tempDir,
+                outputDir = outDir,
+                port = 5173,
+                nodeModulesDir = nodeModulesDir,
+                publicDir = publicDir
+            )
+            val staticText = staticConfig.readText()
+            assertTrue(staticText.contains("const kgpNodeModules = '${nodeModulesDir.absolutePath.replace('\\', '/')}'"))
+            assertTrue(staticText.contains("alias: kgpAliases"))
+            assertTrue(staticText.contains("publicDir: '${publicDir.absolutePath.replace('\\', '/')}'"))
+
+            val buildConfig = tempDir.resolve("dist/vite.build.config.mjs")
+            ViteConfigGenerator.generateBuildConfig(
+                outputConfigFile = buildConfig,
+                projectRootDir = tempDir,
+                rootDir = tempDir,
+                outputDir = outDir,
+                distDir = tempDir.resolve("dist/out"),
+                nodeModulesDir = nodeModulesDir,
+                publicDir = publicDir
+            )
+            val buildText = buildConfig.readText()
+            assertTrue(buildText.contains("const kgpNodeModules = '${nodeModulesDir.absolutePath.replace('\\', '/')}'"))
+            assertTrue(buildText.contains("alias: kgpAliases"))
+            assertTrue(buildText.contains("publicDir: '${publicDir.absolutePath.replace('\\', '/')}'"))
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
 }

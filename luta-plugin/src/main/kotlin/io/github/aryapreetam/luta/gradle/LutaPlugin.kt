@@ -76,10 +76,34 @@ class LutaPlugin : Plugin<Project> {
             "ui-text", "ui-text-wasm-js", "ui-text-js"
         )
 
+        val SKIKO_STALE_FILENAMES = listOf(
+            "skiko.wasm",
+            "skiko.mjs",
+            "skikod8.mjs",
+            "js-reexport-symbols.mjs"
+        )
+
         internal fun isWebConfiguration(name: String, webTargetNames: Set<String>): Boolean {
             return webTargetNames.any { prefix ->
                 name == prefix || (name.startsWith(prefix) && name[prefix.length].isUpperCase())
             }
+        }
+
+        internal fun isWebCopyTask(name: String, webTargetNames: Set<String>): Boolean {
+            if (!isWebConfiguration(name, webTargetNames)) return false
+            return name.endsWith("ProcessResources") ||
+                name.endsWith("BrowserDistribution") ||
+                name.endsWith("BrowserDevelopmentExecutableDistribution")
+        }
+
+        internal fun resolveWebResourcesDir(
+            project: Project,
+            vararg candidateSourceSets: String
+        ): org.gradle.api.file.Directory {
+            val candidates = candidateSourceSets.map { project.layout.projectDirectory.dir("src/$it/resources") }
+            return candidates.firstOrNull { it.file("index.html").asFile.exists() }
+                ?: candidates.firstOrNull { it.asFile.exists() }
+                ?: candidates.first()
         }
 
         internal fun isWasmSkikoConfiguration(name: String): Boolean {
@@ -100,12 +124,44 @@ class LutaPlugin : Plugin<Project> {
         }
 
         project.afterEvaluate {
+            val activeEngine = extension.engine.get()
+            val hasKmpPlugin = project.plugins.hasPlugin("org.jetbrains.kotlin.multiplatform")
+            val webTargetNames = if (hasKmpPlugin) {
+                KmpTargetWiring.webTargetNames(project)
+            } else {
+                setOf("js", "wasmJs")
+            }
+
+            // Track active engine on web resource/distribution tasks so switching between
+            // Engine.DOM and Engine.CANVAS invalidates UP-TO-DATE state without requiring `clean`.
+            project.tasks.withType(org.gradle.api.tasks.AbstractCopyTask::class.java).configureEach {
+                if (!isWebCopyTask(name, webTargetNames)) return@configureEach
+                inputs.property("lutaEngine", activeEngine.name)
+                if (activeEngine == Engine.DOM) {
+                    exclude(SKIKO_STALE_FILENAMES)
+                    val isProcessResources = name.endsWith("ProcessResources")
+                    val copyTask = this as? org.gradle.api.tasks.Copy
+                    if (isProcessResources && copyTask != null) {
+                        val staleNames = SKIKO_STALE_FILENAMES
+                        doFirst {
+                            val outDir = copyTask.destinationDir
+                            if (outDir.exists()) {
+                                staleNames.forEach { fileName ->
+                                    val stale = outDir.resolve(fileName)
+                                    if (stale.isFile) stale.delete()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             val hasExplicitDevServerConfig = extension.devServerConfigured ||
                 extension.devServer.reloadMode.isPresent ||
                 extension.devServer.port.isPresent ||
                 extension.devServer.viteVersion.isPresent
 
-            if (extension.engine.get() != Engine.DOM) {
+            if (activeEngine != Engine.DOM) {
                 if (hasExplicitDevServerConfig) {
                     throw GradleException(
                         """
@@ -124,16 +180,11 @@ class LutaPlugin : Plugin<Project> {
             extension.devServer.viteVersion.convention(DEFAULT_VITE_VERSION)
 
             val activeReloadMode = extension.devServer.reloadMode.get()
-            val hasKmpPlugin = project.plugins.hasPlugin("org.jetbrains.kotlin.multiplatform")
-            val webTargetNames = if (hasKmpPlugin) {
-                KmpTargetWiring.webTargetNames(project)
-            } else {
-                setOf("js", "wasmJs")
-            }
 
             val coreGroup = project.findProperty("luta.coreGroup")?.toString()?.takeIf { it.isNotBlank() }
                 ?: LutaBuildVersion.GROUP
             val coreVersion = project.findProperty("luta.coreVersion")?.toString()?.takeIf { it.isNotBlank() }
+                ?: LutaPlugin::class.java.`package`.implementationVersion?.takeIf { it.isNotBlank() }
                 ?: LutaBuildVersion.VERSION
             val isSnapshotCore = coreVersion.endsWith("-SNAPSHOT")
             val projectLogger = project.logger
@@ -198,6 +249,10 @@ class LutaPlugin : Plugin<Project> {
             val compileDevJs = project.tasks.findByName("compileDevelopmentExecutableKotlinJs")
             val compileDevWasm = project.tasks.findByName("compileDevelopmentExecutableKotlinWasmJs")
             val compileProdWasm = project.tasks.findByName("compileProductionExecutableKotlinWasmJs")
+            val jsProcessResources = project.tasks.matching { it.name == "jsProcessResources" }
+            val wasmJsProcessResources = project.tasks.matching { it.name == "wasmJsProcessResources" }
+            val kotlinNpmInstall = project.rootProject.tasks.matching { it.name == "kotlinNpmInstall" }
+            val kotlinWasmNpmInstall = project.rootProject.tasks.matching { it.name == "kotlinWasmNpmInstall" }
             val moduleName = project.name
 
             // 4. Register hotRunJs
@@ -207,7 +262,7 @@ class LutaPlugin : Plugin<Project> {
                 project.tasks.register("hotRunJs", HotRunJsTask::class.java) {
                     description = "Runs the unbundled Kotlin/JS application via Vite dev server with hot reload"
                     group = "luta"
-                    dependsOn(compileDevJs)
+                    dependsOn(compileDevJs, jsProcessResources, kotlinNpmInstall)
 
                     targetName.convention("js")
                     projectName.convention(moduleName)
@@ -221,10 +276,14 @@ class LutaPlugin : Plugin<Project> {
                             project.layout.buildDirectory.dir("compileSync/js/main/developmentExecutable/kotlin")
                         )
                     }
-                    val jsRes = project.layout.projectDirectory.dir("src/jsMain/resources")
-                    val wasmRes = project.layout.projectDirectory.dir("src/wasmJsMain/resources")
                     resourcesDirectory.convention(
-                        if (jsRes.asFile.exists()) jsRes else wasmRes
+                        resolveWebResourcesDir(project, "jsMain", "webMain", "wasmJsMain")
+                    )
+                    processedResourcesDirectory.convention(
+                        project.layout.buildDirectory.dir("processedResources/js/main")
+                    )
+                    nodeModulesDirectory.convention(
+                        project.rootProject.layout.buildDirectory.dir("js/node_modules")
                     )
                     viteWorkingDir.convention(
                         project.layout.buildDirectory.dir("luta-vite/js")
@@ -262,7 +321,7 @@ class LutaPlugin : Plugin<Project> {
                 project.tasks.register("hotRunWasm", HotRunWasmTask::class.java) {
                     description = "Runs the unbundled Kotlin/Wasm application via Vite dev server"
                     group = "luta"
-                    dependsOn(compileDevWasm)
+                    dependsOn(compileDevWasm, wasmJsProcessResources, kotlinWasmNpmInstall)
 
                     targetName.convention("wasmJs")
                     projectName.convention(moduleName)
@@ -277,7 +336,13 @@ class LutaPlugin : Plugin<Project> {
                         )
                     }
                     resourcesDirectory.convention(
-                        project.layout.projectDirectory.dir("src/wasmJsMain/resources")
+                        resolveWebResourcesDir(project, "wasmJsMain", "webMain")
+                    )
+                    processedResourcesDirectory.convention(
+                        project.layout.buildDirectory.dir("processedResources/wasmJs/main")
+                    )
+                    nodeModulesDirectory.convention(
+                        project.rootProject.layout.buildDirectory.dir("wasm/node_modules")
                     )
                     viteWorkingDir.convention(
                         project.layout.buildDirectory.dir("luta-vite/wasmJs")
@@ -313,7 +378,7 @@ class LutaPlugin : Plugin<Project> {
                 project.tasks.register("wasmJsViteRun", WasmJsViteRunTask::class.java) {
                     description = "Runs the compiled Kotlin/Wasm application via Vite dev server without continuous recompilation"
                     group = "luta"
-                    dependsOn(compileDevWasm)
+                    dependsOn(compileDevWasm, wasmJsProcessResources, kotlinWasmNpmInstall)
 
                     projectName.convention(moduleName)
                     val destDir = if (hasKmpPlugin) KmpTargetWiring.irLinkDestinationDir(compileDevWasm) else null
@@ -326,7 +391,13 @@ class LutaPlugin : Plugin<Project> {
                         )
                     }
                     resourcesDirectory.convention(
-                        project.layout.projectDirectory.dir("src/wasmJsMain/resources")
+                        resolveWebResourcesDir(project, "wasmJsMain", "webMain")
+                    )
+                    processedResourcesDirectory.convention(
+                        project.layout.buildDirectory.dir("processedResources/wasmJs/main")
+                    )
+                    nodeModulesDirectory.convention(
+                        project.rootProject.layout.buildDirectory.dir("wasm/node_modules")
                     )
                     viteWorkingDir.convention(
                         project.layout.buildDirectory.dir("luta-vite/wasmJs-direct")
@@ -346,7 +417,7 @@ class LutaPlugin : Plugin<Project> {
                 project.tasks.register("wasmJsViteDistribution", WasmJsViteDistributionTask::class.java) {
                     description = "Bundles the production Kotlin/Wasm application via Vite 8 + Rolldown"
                     group = "luta"
-                    dependsOn(prodSyncWasm ?: prodOptWasm ?: compileProdWasm)
+                    dependsOn(prodSyncWasm ?: prodOptWasm ?: compileProdWasm, wasmJsProcessResources, kotlinWasmNpmInstall)
 
                     projectName.convention(moduleName)
                     entryModuleName.convention(moduleName)
@@ -365,7 +436,13 @@ class LutaPlugin : Plugin<Project> {
                         }
                     }
                     resourcesDirectory.convention(
-                        project.layout.projectDirectory.dir("src/wasmJsMain/resources")
+                        resolveWebResourcesDir(project, "wasmJsMain", "webMain")
+                    )
+                    processedResourcesDirectory.convention(
+                        project.layout.buildDirectory.dir("processedResources/wasmJs/main")
+                    )
+                    nodeModulesDirectory.convention(
+                        project.rootProject.layout.buildDirectory.dir("wasm/node_modules")
                     )
                     viteWorkingDir.convention(
                         project.layout.buildDirectory.dir("luta-vite/wasmJs-dist")

@@ -17,9 +17,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -58,6 +60,7 @@ private val AccentThemes = listOf(
 @Composable
 fun DemoApp() {
     var clicks by rememberSaveable { mutableIntStateOf(0) }
+    var note by rememberSaveable { mutableStateOf("Hello from Luta") }
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var themeIndex by rememberSaveable { mutableIntStateOf(0) }
     val theme = AccentThemes[themeIndex]
@@ -242,6 +245,67 @@ fun DemoApp() {
                             )
                         )
                     }
+                }
+
+                // Native <input> via BasicTextField
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(BgCard)
+                        .border(1.dp, BorderSubtle, RoundedCornerShape(12.dp))
+                        .padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    BasicText(
+                        text = "2. Native <input> via BasicTextField",
+                        style = TextStyle(
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFamily = FontFamily.SansSerif,
+                            color = TextPrimary
+                        )
+                    )
+                    BasicText(
+                        text = "Upstream compose.foundation BasicTextField mounts a native HTML <input> and syncs edits directly into Compose state.",
+                        style = TextStyle(
+                            fontSize = 13.sp,
+                            lineHeight = 19.sp,
+                            fontFamily = FontFamily.SansSerif,
+                            color = TextMuted
+                        )
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(BgPage)
+                            .border(1.dp, BorderSubtle, RoundedCornerShape(8.dp))
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        BasicTextField(
+                            value = note,
+                            onValueChange = { note = it },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("demo_text_field"),
+                            textStyle = TextStyle(
+                                fontSize = 15.sp,
+                                fontFamily = FontFamily.SansSerif,
+                                color = TextPrimary
+                            )
+                        )
+                    }
+                    BasicText(
+                        text = "Live state (${note.length} chars): $note",
+                        modifier = Modifier.testTag("demo_text_mirror"),
+                        style = TextStyle(
+                            fontSize = 13.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = theme.solid
+                        )
+                    )
                 }
             }
 

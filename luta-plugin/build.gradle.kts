@@ -4,7 +4,7 @@ plugins {
     `kotlin-dsl`
     `java-gradle-plugin`
     id("com.gradle.plugin-publish") version "2.1.1"
-    id("com.vanniktech.maven.publish") version "0.36.0"
+    id("com.vanniktech.maven.publish") version "0.36.0" apply false
 }
 
 repositories {
@@ -91,35 +91,38 @@ gradlePlugin {
     }
 }
 
-mavenPublishing {
-    publishToMavenCentral()
-    coordinates(group.toString(), "luta-gradle-plugin", version.toString())
+if (gradle.parent == null) {
+    apply(plugin = "com.vanniktech.maven.publish")
+    extensions.configure(com.vanniktech.maven.publish.MavenPublishBaseExtension::class.java) {
+        publishToMavenCentral()
+        coordinates(group.toString(), "luta-gradle-plugin", version.toString())
 
-    pom {
-        name.set("Luta Gradle Plugin")
-        description.set("Zero-Skiko native HTML DOM engine for JetBrains Compose Multiplatform on Web (Wasm/JS)")
-        url.set("https://github.com/aryapreetam/luta")
-        licenses {
-            license {
-                name.set("The Apache Software License, Version 2.0")
-                url.set("https://www.apache.org/licenses/LICENSE-2.0.txt")
-                distribution.set("repo")
-            }
-        }
-        developers {
-            developer {
-                id.set("aryapreetam")
-                name.set("Preetam Bhosle")
-            }
-        }
-        scm {
+        pom {
+            name.set("Luta Gradle Plugin")
+            description.set("Zero-Skiko native HTML DOM engine for JetBrains Compose Multiplatform on Web (Wasm/JS)")
             url.set("https://github.com/aryapreetam/luta")
-            connection.set("scm:git:https://github.com/aryapreetam/luta.git")
-            developerConnection.set("scm:git:ssh://git@github.com/aryapreetam/luta.git")
+            licenses {
+                license {
+                    name.set("The Apache Software License, Version 2.0")
+                    url.set("https://www.apache.org/licenses/LICENSE-2.0.txt")
+                    distribution.set("repo")
+                }
+            }
+            developers {
+                developer {
+                    id.set("aryapreetam")
+                    name.set("Preetam Bhosle")
+                }
+            }
+            scm {
+                url.set("https://github.com/aryapreetam/luta")
+                connection.set("scm:git:https://github.com/aryapreetam/luta.git")
+                developerConnection.set("scm:git:ssh://git@github.com/aryapreetam/luta.git")
+            }
         }
-    }
 
-    if (project.hasProperty("signing.keyId") || project.hasProperty("signingInMemoryKey")) {
-        signAllPublications()
+        if (project.hasProperty("signing.keyId") || project.hasProperty("signingInMemoryKey")) {
+            signAllPublications()
+        }
     }
 }

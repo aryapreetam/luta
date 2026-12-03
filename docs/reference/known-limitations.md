@@ -9,11 +9,12 @@ Luta `0.0.1` compiles its `ui`, `ui-graphics`, and `ui-text` web artifacts again
 - Applying Luta `0.0.1` to a project using a different Compose Multiplatform version logs a warning during dependency resolution and may fail to link against upstream `runtime` / `foundation` KLibs.
 - Future Luta releases will track newer Compose Multiplatform minor versions.
 
-## 2. `BasicTextField` (`compose:foundation:1.10.1` `hostOs` Linkage)
+## 2. `BasicTextField` & `SelectionContainer` (`compose:foundation:1.10.1` `hostOs` Linkage)
 
-In `0.0.1`, Luta substitutes `compose:ui:{ui,ui-graphics,ui-text}` while keeping upstream `compose:foundation:1.10.1` untouched. Upstream `BasicTextField` calls `org.jetbrains.skiko.hostOs` for keyboard shortcut detection, which throws `IrLinkageError` at runtime when `org.jetbrains.skiko` is excluded.
+Luta substitutes `compose:ui:{ui,ui-graphics,ui-text}` while keeping upstream `compose:foundation:1.10.1` untouched. Upstream `KeyMapping.web.kt` and `SelectionManager.web.kt` reference `org.jetbrains.skiko.OS` and `org.jetbrains.skiko.hostOs` for macOS (`Cmd`) vs Windows/Linux (`Ctrl`) keyboard shortcuts.
 
-- `DomTextInputService` (native `<input>` mounting and IME composition tracking) is implemented in `compose:ui`, and a zero-Skia `hostOs` shim is tracked for `0.0.2` to unblock `BasicTextField` without bringing back `skiko.wasm`.
+- **In `0.0.1` (released):** Excluding `org.jetbrains.skiko` causes `BasicTextField` and `SelectionContainer` to throw `IrLinkageError` at runtime.
+- **Resolved on `main` (pending `0.0.2`):** `compose:ui` (`webMain`) includes a pure-Kotlin `org.jetbrains.skiko.{OS, hostOs}` compatibility shim backed by browser `navigator` metadata (`0 KB` `skiko.wasm` in production `wasmJs`). Both `BasicTextField` (legacy `value` and `TextFieldState`) and `SelectionContainer` run on `wasmJs` and `js` with native `<input>` mounting and zero `IrLinkageError`.
 
 ## 3. Complex Canvas, Shaders, and Render Effects
 
@@ -26,6 +27,8 @@ luta {
   engine.set(Engine.CANVAS)
 }
 ```
+
+Run `./gradlew clean` after switching engines (`Engine.DOM` ↔ `Engine.CANVAS`), and the first time you apply Luta to a project that was already built for web. This clears cached Skiko runtime files and Kotlin/JS IR caches left over from the previous engine.
 
 ## 4. Coordinate-Based DOM Positioning (Pre-Phase 2)
 

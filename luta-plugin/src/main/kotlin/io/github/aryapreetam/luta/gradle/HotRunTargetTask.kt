@@ -27,6 +27,12 @@ abstract class HotRunTargetTask @Inject constructor(
     abstract val resourcesDirectory: DirectoryProperty
 
     @get:Internal
+    abstract val processedResourcesDirectory: DirectoryProperty
+
+    @get:Internal
+    abstract val nodeModulesDirectory: DirectoryProperty
+
+    @get:Internal
     abstract val viteWorkingDir: DirectoryProperty
 
     @get:Internal
@@ -190,6 +196,23 @@ abstract class HotRunTargetTask @Inject constructor(
             if (rootConfigFile.exists()) rootConfigFile else null
         }
 
+        val processedResDir = if (processedResourcesDirectory.isPresent && processedResourcesDirectory.get().asFile.exists()) {
+            processedResourcesDirectory.get().asFile
+        } else {
+            null
+        }
+        val publicDir = ViteConfigGenerator.syncPublicDir(
+            sourceDir = processedResDir ?: resDir,
+            publicDir = workingDir.resolve("public"),
+            excludedNames = LutaPlugin.SKIKO_STALE_FILENAMES.toSet()
+        )
+        val defaultNodeModulesSubdir = if (target.equals("js", ignoreCase = true)) "build/js/node_modules" else "build/wasm/node_modules"
+        val nodeModulesDir = if (nodeModulesDirectory.isPresent) {
+            nodeModulesDirectory.get().asFile
+        } else {
+            rootDir.get().asFile.resolve(defaultNodeModulesSubdir)
+        }
+
         val configFile = if (userConfig != null) {
             logger.lifecycle("Using user-defined Vite config: ${userConfig.absolutePath}")
             userConfig
@@ -206,7 +229,10 @@ abstract class HotRunTargetTask @Inject constructor(
                 port = allocatedPort,
                 ipcPort = ipcPort,
                 entryFile = entryFile,
-                enableHmr = enableHmr
+                enableHmr = enableHmr,
+                nodeModulesDir = nodeModulesDir,
+                publicDir = publicDir,
+                processedResourcesDir = processedResDir ?: resDir
             )
             generatedConfig
         }

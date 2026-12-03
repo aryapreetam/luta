@@ -265,4 +265,68 @@ class LutaPluginFunctionalTest {
             assertTrue(result.output.contains("HAS_WASM_VITE_DIST=true"))
         }
     }
+
+    @Test
+    fun `Engine DOM purges stale Skiko artifacts from web ProcessResources and Distribution without clean`() {
+        withTestProject(
+            """
+            import io.github.aryapreetam.luta.gradle.Engine
+
+            plugins {
+                id("io.github.aryapreetam.luta")
+            }
+
+            val engineProp = providers.gradleProperty("testEngine").orElse("CANVAS")
+            luta {
+                engine.set(engineProp.map { Engine.valueOf(it) })
+            }
+
+            val srcRes = layout.projectDirectory.dir("src/webMain/resources")
+            val processedDir = layout.buildDirectory.dir("processedResources/js/main")
+            val distDir = layout.buildDirectory.dir("dist/js/developmentExecutable")
+
+            tasks.register<Copy>("jsProcessResources") {
+                from(srcRes)
+                into(processedDir)
+            }
+            tasks.register<Sync>("jsBrowserDevelopmentExecutableDistribution") {
+                dependsOn("jsProcessResources")
+                from(processedDir)
+                into(distDir)
+            }
+            """
+        ) { projectDir ->
+            val resDir = projectDir.resolve("src/webMain/resources").apply { mkdirs() }
+            resDir.resolve("index.html").writeText("<html></html>")
+            resDir.resolve("skiko.wasm").writeText("fake-wasm")
+            resDir.resolve("skiko.mjs").writeText("fake-mjs")
+            resDir.resolve("skikod8.mjs").writeText("fake-d8")
+            resDir.resolve("js-reexport-symbols.mjs").writeText("fake-reexport")
+
+            // 1. Run with Engine.CANVAS first so stale Skiko artifacts populate processedResources and dist
+            GradleRunner.create()
+                .withProjectDir(projectDir)
+                .withPluginClasspath()
+                .withArguments("jsBrowserDevelopmentExecutableDistribution", "-PtestEngine=CANVAS")
+                .build()
+
+            val distDir = projectDir.resolve("build/dist/js/developmentExecutable")
+            assertTrue(distDir.resolve("skiko.wasm").exists())
+            assertTrue(distDir.resolve("index.html").exists())
+
+            // 2. Switch to Engine.DOM WITHOUT clean -> all 4 Skiko files must disappear
+            GradleRunner.create()
+                .withProjectDir(projectDir)
+                .withPluginClasspath()
+                .withArguments("jsBrowserDevelopmentExecutableDistribution", "-PtestEngine=DOM")
+                .build()
+
+            assertTrue(distDir.resolve("index.html").exists())
+            assertFalse(distDir.resolve("skiko.wasm").exists())
+            assertFalse(distDir.resolve("skiko.mjs").exists())
+            assertFalse(distDir.resolve("skikod8.mjs").exists())
+            assertFalse(distDir.resolve("js-reexport-symbols.mjs").exists())
+            assertFalse(projectDir.resolve("build/processedResources/js/main/skiko.wasm").exists())
+        }
+    }
 }

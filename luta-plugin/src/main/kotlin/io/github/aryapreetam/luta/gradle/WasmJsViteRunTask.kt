@@ -21,6 +21,12 @@ abstract class WasmJsViteRunTask @Inject constructor(
     abstract val resourcesDirectory: DirectoryProperty
 
     @get:Internal
+    abstract val processedResourcesDirectory: DirectoryProperty
+
+    @get:Internal
+    abstract val nodeModulesDirectory: DirectoryProperty
+
+    @get:Internal
     abstract val viteWorkingDir: DirectoryProperty
 
     @get:Internal
@@ -84,6 +90,22 @@ abstract class WasmJsViteRunTask @Inject constructor(
             if (rootConfigFile.exists()) rootConfigFile else null
         }
 
+        val processedResDir = if (processedResourcesDirectory.isPresent && processedResourcesDirectory.get().asFile.exists()) {
+            processedResourcesDirectory.get().asFile
+        } else {
+            null
+        }
+        val publicDir = ViteConfigGenerator.syncPublicDir(
+            sourceDir = processedResDir ?: resDir,
+            publicDir = workingDir.resolve("public"),
+            excludedNames = LutaPlugin.SKIKO_STALE_FILENAMES.toSet()
+        )
+        val nodeModulesDir = if (nodeModulesDirectory.isPresent) {
+            nodeModulesDirectory.get().asFile
+        } else {
+            rootDir.get().asFile.resolve("build/wasm/node_modules")
+        }
+
         val configFile = if (userConfig != null) {
             logger.lifecycle("Using user-defined Vite config: ${userConfig.absolutePath}")
             userConfig
@@ -94,7 +116,10 @@ abstract class WasmJsViteRunTask @Inject constructor(
                 projectRootDir = projectRootDir.get().asFile,
                 rootDir = rootDir.get().asFile,
                 outputDir = outDir,
-                port = allocatedPort
+                port = allocatedPort,
+                nodeModulesDir = nodeModulesDir,
+                publicDir = publicDir,
+                processedResourcesDir = processedResDir ?: resDir
             )
             generatedConfig
         }
