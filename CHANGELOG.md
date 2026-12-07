@@ -5,30 +5,42 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.0.1] - 2026-11-28
-
-Initial release of Luta's native HTML DOM / SVG rendering engine and Gradle plugin for JetBrains Compose Multiplatform on Web (`wasmJs` and `js`).
+## [0.0.2] - 2026-12-07
 
 ### Added
-- **Core Web Engine (`io.github.aryapreetam.luta:{ui,ui-graphics,ui-text}` + `-wasm-js` / `-js`):**
-  - Renders `commonMain` Compose UI (`Box`, `Row`, `Column`, `BasicText`, Material 3) to native HTML DOM elements and inline SVG instead of Skia `<canvas>`.
-  - Supports CSS background/border-radius fast-path drawing, inline SVG vector paths, SVG `<clipPath>` rounded/custom clipping, and decoupled `<div data-luta-shadow>` elevation layers.
-  - Mounts real HTML `<input>` elements on text focus with Indic/CJK IME composition tracking and dispatches pointer clicks synchronously inside native browser events.
-  - Emits `data-testid` attributes from `Modifier.testTag(...)` and persists `SaveableStateRegistry` state across in-place hot reloads.
-- **Gradle Plugin (`io.github.aryapreetam.luta:luta-gradle-plugin:0.0.1` + `.gradle.plugin` marker):**
-  - Switches between `Engine.DOM` (default) and `Engine.CANVAS` via `luta { engine.set(...) }`.
-  - Scopes `org.jetbrains.skiko` exclusion and `ui` / `ui-graphics` / `ui-text` dependency substitution strictly to web configurations (`wasmJs*`, `js*`, and custom JS/Wasm targets), leaving Android, iOS, Desktop, and metadata targets untouched.
-  - Adds `devServer { reloadMode; port; viteVersion }` DSL supporting `ReloadMode.HMR` (default), `ReloadMode.FULL_RELOAD`, and `ReloadMode.DISABLED`.
-  - Registers Vite 8 tasks: `hotRunJs` (state-preserved in-place JS swap), `hotRunWasm`, `wasmJsViteRun`, and `wasmJsViteDistribution` (Binaryen-optimized production bundle), compatible with Gradle Configuration Cache.
+- **Core Web Engine:**
+  - `WebElementView` native `HTMLElement` interop inside Compose layout bounds (preserving clip and z-order stacking under Compose dialogs).
+  - W3C CSS `FontFace` webfont loading (`Font(Res.font.*)` / `preloadFont`), including Devanagari and other non-Latin scripts.
+  - Pure-Kotlin compatibility layer (`hostOs`, `BreakIterator`, `CharProperties`, `Bitmap`/`Image`/`Codec`/`SVGDOM`, PNG/JPEG/WebP/GIF decoding) so upstream `foundation`, `material3`, and Coil 3 run without Skiko.
+  - Gradient fills (`linearGradient` / `radialGradient`), sRGB color matrix filters, CSS blur, dashed strokes, `DefaultOwners` (`Lifecycle`, `ViewModelStore`, `NavigationEventDispatcher`), and W3C ARIA projection (`role`, `aria-label`, `aria-checked`, `aria-selected`, `aria-disabled`, `aria-invalid`, `aria-live`).
+- **Gradle Plugin:**
+  - `-Pluta.engine=DOM|CANVAS` CLI override to switch engines without modifying `build.gradle.kts`, with automatic stale Skiko file cleanup on engine switch.
+  - Vite KGP `node_modules` alias resolution, `composeResources` syncing into Vite `publicDir`, and `webMain` `index.html` fallback.
+- **Samples:**
+  - Replaced `samples/demo` with `:samples:playground` (6-card responsive demo covering IME/Google Input Tools, `Cmd/Ctrl+F` search, inline vector gradients, ARIA controls, and `WebElementView` + `Dialog` stacking).
 
-### Measured Baseline (`samples/starter`)
-Measured on `samples/starter` (Compose Multiplatform `1.10.1`, Kotlin `2.3.21`):
-- `skiko.wasm` / `skiko.mjs`: `0 KB` (vs `8,440 KiB` raw / `3,208 KiB` gzipped `skiko.wasm` + `618 KiB` raw / `68 KiB` gzipped `skiko.mjs` in CMP `1.10.1` Canvas runtime).
-- Total shipped `.wasm` + `.js`: `878 KiB` raw (`293 KiB` gzipped).
-- Headless Chromium Lighthouse: Performance `98`, Accessibility `98`, Best Practices `96`, SEO `90`; FCP `299 ms`, TBT `20 ms`, CLS `0`.
+### Changed
+- Upgraded `hotRunJs` in-place HMR to preserve plain `remember` state in addition to `rememberSaveable` across value, styling, and layout edits (falling back automatically to `SaveableStateRegistry` remount on structural slot shifts).
+- Extended Vite dev IPC `/recompile` timeout to `180 s` for larger Material 3 `hotRunWasm` rebuilds.
+
+### Fixed
+- Fixed frame drops during Compose layout and `GraphicsLayer` transitions by isolating layer redraws from full-subtree repaints, translating decoupled shadow elements directly, and creating clip/transform SVG containers lazily.
+- Fixed Google Input Tools and OS IME sync in Material 3 `TextField` / `OutlinedTextField` (visible foreground `<input>`/`<textarea>` inside `innerTextField` bounds, native `.value` observer, typing race guard during floating-label animations, and native `Cmd/Ctrl+A/C/X/V/Z` clipboard/undo handling).
+- Fixed `Shadow.None` static text-weight shift, static text selection collapse on outside click, sub-`1.33dp` elevation shadow clamping, `WindowInfoImpl` resize sync, nested `Popup` / `Dialog` positioning, and `DomUriHandler` scheme filtering (`noopener,noreferrer`).
+
+## [0.0.1] - 2026-11-28
+
+Initial release of Luta's native HTML DOM rendering engine and Gradle plugin for JetBrains Compose Multiplatform on Web (`wasmJs` and `js`).
+
+### Added
+- **Core Web Engine (`io.github.aryapreetam.luta:{ui,ui-graphics,ui-text}`):**
+  - Renders `commonMain` Compose UI to native HTML DOM elements instead of Skia `<canvas>` (`0 B` `skiko.wasm`).
+  - Supports CSS background/border-radius rendering, SVG vector paths and clipping, decoupled elevation shadows, synchronous click dispatch, basic `<input>` focus with IME tracking, `data-testid` from `Modifier.testTag`, and `SaveableStateRegistry` persistence across hot reloads.
+- **Gradle Plugin (`io.github.aryapreetam.luta`):**
+  - Web-only dependency substitution and Skiko exclusion with `luta { engine.set(Engine.DOM | Engine.CANVAS) }`, leaving Android, iOS, and Desktop targets untouched.
+  - `devServer { reloadMode; port; viteVersion }` DSL and Vite 8 tasks (`hotRunJs` in-place JS swap, `hotRunWasm`, `wasmJsViteRun`, `wasmJsViteDistribution`) with Gradle Configuration Cache support.
 
 ### Scope & Limitations
-- Targets Compose Multiplatform `1.10.1` (Kotlin `2.3.21`, JDK 17+). Other Compose Multiplatform versions emit a warning and may fail to link against `0.0.1` core artifacts.
-- `ReloadMode.HMR` in-place state-preserved swap applies to `hotRunJs`; `hotRunWasm` performs a full browser reload on recompile.
+- Targets Compose Multiplatform `1.10.1` (Kotlin `2.3.21`, JDK 17+).
+- `ReloadMode.HMR` in-place swap applies to `hotRunJs`; `hotRunWasm` performs a full browser reload on recompile.
 - Custom `Canvas` / `Shader` / `RenderEffect` pipelines are outside `Engine.DOM` scope; set `engine.set(Engine.CANVAS)` to use Skiko.
-- Gradle Plugin Portal approval for the new plugin ID is pending; include `mavenCentral()` in `pluginManagement` until approved.

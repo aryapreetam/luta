@@ -6,7 +6,8 @@ on:
     paths:
       - 'docs/**'
       - 'mkdocs.yml'
-      - 'samples/demo/**'
+      - 'samples/playground/**'
+      - 'samples/starter/**'
       - 'luta-plugin/src/main/kotlin/**'
       - 'README.md'
       - 'CHANGELOG.md'
@@ -15,7 +16,8 @@ on:
     paths:
       - 'docs/**'
       - 'mkdocs.yml'
-      - 'samples/demo/**'
+      - 'samples/playground/**'
+      - 'samples/starter/**'
       - 'luta-plugin/src/main/kotlin/**'
       - 'README.md'
       - 'CHANGELOG.md'
@@ -75,16 +77,29 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Build Live Zero-Skiko Wasm Demo
+      - name: Set up Node.js for Vite bundling
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Build Starter & Playground Canvas Baselines (-Pluta.engine=CANVAS)
         run: |
-          ./gradlew :samples:demo:wasmJsBrowserDistribution --no-configuration-cache
-          SKIKO=$(find samples/demo/build/dist -name "*skiko*")
+          ./gradlew :samples:starter:wasmJsBrowserDistribution :samples:playground:wasmJsBrowserDistribution -Pluta.engine=CANVAS --no-configuration-cache
+          mkdir -p site/starter-canvas site/demo-canvas
+          cp -r samples/starter/build/dist/wasmJs/productionExecutable/* site/starter-canvas/
+          cp -r samples/playground/build/dist/wasmJs/productionExecutable/* site/demo-canvas/
+
+      - name: Build Live Zero-Skiko Wasm Starter & Playground (Vite DOM)
+        run: |
+          ./gradlew :samples:starter:wasmJsViteDistribution :samples:playground:wasmJsViteDistribution --no-configuration-cache
+          SKIKO=$(find samples/starter/build/dist/wasmJs/vite samples/playground/build/dist/wasmJs/vite -name "*skiko*")
           if [ -n "$SKIKO" ]; then
-            echo "Error: Skiko leaked into demo distribution: $SKIKO"
+            echo "Error: Skiko leaked into Vite DOM distribution: $SKIKO"
             exit 1
           fi
-          mkdir -p site/demo
-          cp -r samples/demo/build/dist/wasmJs/productionExecutable/* site/demo/
+          mkdir -p site/starter site/demo
+          cp -r samples/starter/build/dist/wasmJs/vite/* site/starter/
+          cp -r samples/playground/build/dist/wasmJs/vite/* site/demo/
 
       - name: Upload Pages Artifact
         if: steps.check-deploy.outputs.should_deploy == 'true'

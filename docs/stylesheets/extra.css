@@ -47,3 +47,53 @@ pre,
 .md-typeset .hero-links a {
     font-weight: 600;
 }
+
+/* Editorial figures & inline SVG benchmark charts (dark/light adaptive) */
+.md-typeset .luta-figure {
+    margin: 1.5rem 0;
+    padding: 1.15rem 1.25rem;
+    border: 1px solid var(--md-default-fg-color--lightest, rgba(128, 128, 128, 0.22));
+    border-radius: 10px;
+    background: var(--md-code-bg-color);
+}
+
+.md-typeset .luta-figure svg {
+    display: block;
+    width: 100%;
+    height: auto;
+}
+
+.md-typeset .luta-figure img {
+    display: block;
+    width: 100%;
+    height: auto;
+    border-radius: 6px;
+    border: 1px solid var(--md-default-fg-color--lightest, rgba(128, 128, 128, 0.2));
+}
+
+.md-typeset .luta-figure figcaption {
+    margin: 0.75rem 0 0 !important;
+    max-width: none !important;
+    font-size: 0.72rem !important;
+    line-height: 1.5;
+    font-style: normal;
+    color: var(--md-default-fg-color--light);
+    text-align: center;
+}
+
+.md-typeset .luta-chart-title {
+    fill: var(--md-default-fg-color);
+    font-weight: 700;
+}
+
+.md-typeset .luta-chart-sub {
+    fill: var(--md-default-fg-color--light);
+}
+
+.md-typeset .luta-chart-label {
+    fill: var(--md-default-fg-color);
+}
+
+.md-typeset .luta-chart-grid {
+    stroke: var(--md-default-fg-color--lightest, rgba(128, 128, 128, 0.22));
+}

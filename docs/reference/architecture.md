@@ -1,14 +1,14 @@
 # Architecture
 
-## Why Skia `<canvas>` Breaks Standard Web Capabilities
+## Architectural Trade-Offs: Canvas vs. DOM on the Web
 
-Standard Compose Multiplatform for Web compiles Skia to WebAssembly (`skiko.wasm` + `skiko.mjs`) and draws the entire UI into a single `<canvas>` element. That model creates five concrete problems on the web:
+JetBrains' standard Compose Multiplatform for Web runtime compiles Skia to WebAssembly (`skiko.wasm` + `skiko.mjs`) and renders UI into a `<canvas>` element. That architecture provides pixel-identical rendering and custom shader parity across targets, while introducing trade-offs for standard web pages and form-driven applications:
 
-1. **Bundle size:** Shipping Skia, HarfBuzz, and ICU data adds 9,058 KiB raw (3,276 KiB gzipped) before any application code.
-2. **Text input and IMEs:** Canvas-drawn cursors bypass native browser `<input>` elements, breaking password managers, browser autofill, native spellcheck, and Indic/CJK Input Method Editors.
-3. **Search indexing and accessibility:** Crawlers and browser extensions receive an opaque `<canvas>` rather than semantic HTML elements and ARIA attributes.
-4. **Transient user activation:** Web APIs such as `PaymentRequest`, popups, and clipboard writes require synchronous execution inside a trusted DOM event handler. Queuing canvas events into coroutine channels loses user activation.
-5. **GPU texture memory:** High-DPI full-window canvases allocate large GPU backing stores and rasterize bitmaps instead of reflowing browser text.
+1. **Bundle size:** Shipping the Skiko WebAssembly canvas runtime (`skiko.wasm` + `skiko.mjs`) adds `9,058 KiB` raw (`3,276 KiB` gzipped) before application code.
+2. **Text input and IMEs:** Canvas-drawn cursors sit outside standard browser DOM editing events, making third-party IME extensions (such as Google Input Tools), native candidate windows, and system copy/cut/paste workflows harder to align across zoom levels.
+3. **Search indexing and Core Web Vitals:** Search crawlers, accessibility tools, and browser Paint Timing APIs (`LCP`) receive an opaque `<canvas>` instead of native HTML text and semantic elements.
+4. **Transient user activation:** Web APIs such as popups, clipboard writes, and `PaymentRequest` require synchronous execution inside a trusted browser event callback rather than queued channel dispatch.
+5. **Raster texture memory:** High-DPI full-viewport canvases allocate GPU backing stores and rasterize pixels rather than delegating text layout and scrolling to the browser compositor.
 
 ---
 
@@ -22,9 +22,9 @@ Excluding `org.jetbrains.skiko` downstream in a consumer Gradle build fails at t
 
 To remove Skiko completely without modifying `commonMain` or Material libraries, Luta builds a quarantined fork of `compose-multiplatform-core` (`core/`, branch `luta-dom-web`) touching **only `src/webMain/`** inside three modules:
 
-- `compose:ui:ui` (`DomComposeOwner`, `DomPlatformContext`, `DomTextInputService`, `DomPointerBridge`)
+- `compose:ui:ui` (`DomComposeOwner`, `DomTextInputService`, `DomPointerBridge`, `DefaultOwners`)
 - `compose:ui:ui-graphics` (`DomCanvas`, `DomPaint`, `DomPath`, `DomGraphicsLayer`)
-- `compose:ui:ui-text` (`ActualParagraph`)
+- `compose:ui:ui-text` (`DomParagraph`, `DomTextMeasurer`, `DomFontRegistry`, `ActualParagraph`)
 
 Exactly **0 files** are modified in `commonMain`, `foundation`, `material`, or `material3`.
 
@@ -34,18 +34,18 @@ Exactly **0 files** are modified in `commonMain`, `foundation`, `material`, or `
 
 ```mermaid
 flowchart LR
-  A["commonMain Compose UI<br/>(Box, Row, BasicText, M3)"] --> B["LayoutNode &<br/>NodeCoordinator"]
-  B --> C["DomComposeOwner<br/>(1:1 nodeDomMap)"]
-  C --> D["Semantic HTML Elements<br/>(div, button, input, ARIA)"]
-  C --> E["DomCanvas<br/>(CSS Fast Path + Inline SVG)"]
-  C --> F["ActualParagraph<br/>(Canvas2D / DOM Sandbox -> span)"]
+  A["Your Compose UI<br/>(untouched commonMain & UI libraries)"] --> B["LayoutNode &<br/>NodeCoordinator"]
+  B --> C["DomComposeOwner<br/>(webMain · 1:1 nodeDomMap)"]
+  C --> D["Semantic HTML & ARIA<br/>(div, button, role=textbox)"]
+  C --> E["DomCanvas<br/>(CSS Fast Path + SVG)"]
+  C --> F["DomParagraph & DomTextMeasurer<br/>(Cached DOM Probe -> span)"]
   C --> G["DomPointerBridge &<br/>DomTextInputService"]
 ```
 
 ### Engine Subsystems
 
 - **Scene Graph (`DomComposeOwner`):** Maintains a persistent 1:1 `nodeDomMap` between Compose `LayoutNode` instances and `HTMLElement` nodes. Computes coordinates relative to the parent's outer `NodeCoordinator` and emits `transform: translate3d(x, y, 0px)`.
-- **Semantics-Driven Elements:** Chooses HTML elements and ARIA attributes strictly from `SemanticsConfiguration` (`Role.Button` -> `<button>`, `EditableText` -> `<input>`, `Role.Checkbox` -> `role="checkbox"`, `Modifier.testTag` -> `data-testid`) with zero hardcoded component name checks.
-- **Dual-Path Drawing (`DomCanvas`):** Translates solid `drawRect`, `drawRoundRect`, and opacity to CSS properties (`backgroundColor`, `borderRadius`, `opacity`), and compiles arbitrary `Path` drawing to inline `<svg data-luta-svg="true"><path d="..."/></svg>`. Rounded and custom layer clips inject SVG `<clipPath>` definitions; decoupled elevation layers render via independent `<div data-luta-shadow>` elements so host clipping never slices drop shadows.
-- **Typography (`ActualParagraph`):** Measures single-line text via offscreen `CanvasRenderingContext2D.measureText()` and multi-line wrapped text via an offscreen DOM sandbox, then mounts text as native `<span>` nodes rasterized by the host OS font engine.
-- **Native Text Input & Events (`DomTextInputService`, `DomPointerBridge`):** Mounts real `<input>` elements on focus with `compositionstart` / `compositionend` tracking for Indic/CJK IMEs, and invokes Compose `OnClick` semantics synchronously inside native browser click handlers to preserve transient user activation.
+- **Semantics-Driven Elements:** Chooses HTML elements and ARIA attributes strictly from `SemanticsConfiguration` (`Role.Button` -> `<button type="button">`, `EditableText` -> `<div role="textbox">`, `Role.Checkbox` -> `role="checkbox"`, `Modifier.testTag` -> `data-testid`) with zero hardcoded component name checks.
+- **Dual-Path Drawing (`DomCanvas`):** Translates solid `drawRect`, `drawRoundRect`, blurs, and opacity to CSS properties (`backgroundColor`, `borderRadius`, `filter: blur()`, `opacity`), and compiles arbitrary `Path` drawing and gradients to inline `<svg data-luta-svg="true">` (`<path>`, `<linearGradient>`, `<radialGradient>`, `<feColorMatrix>`). Rounded and custom layer clips inject SVG `<clipPath>` definitions; decoupled elevation layers render via independent `<div data-luta-shadow>` elements so host clipping never slices drop shadows.
+- **Typography (`DomParagraph`, `DomTextMeasurer`, `DomFontRegistry`):** Measures single-line and multi-line wrapped text through a single cached offscreen DOM probe (`div[data-luta-text-probe]`, 4,096-entry cache) using `getBoundingClientRect()` so measured line widths, custom webfonts, and Indic/Devanagari glyph shaping match the rendered `<span data-luta-text>` elements. Loads Compose `Font(...)` / `preloadFont(...)` resources via the W3C CSS `FontFace` API.
+- **Text Input & Events (`DomTextInputService`, `DomPointerBridge`):** Mounts a visible foreground `<input>` (`singleLine` / `type="password"`) or `<textarea>` (`!singleLine`) with `spellcheck="false"` inside the active `innerTextField` DOM host while keeping outer Material 3 `decorationBox` elements intact. Tracks OS/browser IME composition (`compositionstart`, `compositionupdate`, `compositionend`, `input`), intercepts direct JS `.value` mutations from extensions such as Google Input Tools via a native prototype property-descriptor hook, isolates `copy`/`cut`/`paste` and `Cmd/Ctrl+Z` shortcuts so native clipboard/undo workflows work reliably, embeds native `HTMLElement`s via `WebElementView` inside Compose layout bounds, and invokes Compose `OnClick` semantics synchronously inside native browser click handlers to preserve transient user activation.

@@ -6,8 +6,9 @@ This page documents current constraints and supported capabilities in Luta `0.0.
 
 Luta `0.0.2` compiles its `ui`, `ui-graphics`, and `ui-text` web artifacts against **Compose Multiplatform `1.10.1`** and **Kotlin `2.3.21`**.
 
+- Most standard UI and Material 3 projects on this configuration run with `Engine.DOM` without modifying `commonMain` code, and can fall back to `Engine.CANVAS` at any time.
 - Applying Luta `0.0.2` to a project using a different Compose Multiplatform minor version logs a warning during dependency resolution and may fail to link against upstream `runtime` / `foundation` KLibs.
-- Future Luta releases will track newer Compose Multiplatform minor versions.
+- Support for newer releases (such as Kotlin `2.5` and Compose Multiplatform `1.13`) will follow based on developer demand.
 
 ## 2. Supported Compatibility & Web Primitives (`0.0.2`)
 
@@ -42,9 +43,11 @@ In `0.0.2`, `DomComposeOwner` positions elements using Compose `NodeCoordinator`
 
 ## 5. Wasm Hot Reload vs JS In-Place Swap
 
-- `hotRunJs` performs in-place ES module swaps preserving `rememberSaveable` state with `0` browser reloads.
+- `hotRunJs` performs two-tier in-place ES module swaps with `0` browser reloads: Tier-1 keeps the `Composition` alive via a static generation `CompositionLocal` (preserving both plain `remember` and `rememberSaveable` across value, style, and layout edits), and Tier-2 falls back automatically to a `SaveableStateRegistry` remount if a structural composable edit shifts `SlotTable` slots (preserving `rememberSaveable`, still `0` reloads).
 - `hotRunWasm` performs a full browser reload after Wasm recompilation because WebAssembly modules cannot be hot-swapped in place without resetting linear memory.
 
-## 6. Gradle Plugin Portal Approval (Temporary)
+## 6. Web Selection, Password Autofill, and Link Hardening
 
-Initial approval of the new plugin ID `io.github.aryapreetam.luta` on the Gradle Plugin Portal is currently in Gradle's manual review queue. Until approval completes, include `mavenCentral()` in `pluginManagement { repositories { ... } }` inside `settings.gradle.kts`.
+- **Text Selection & Clipboard:** Non-interactive text nodes allow native browser selection (`user-select: text`) and copy (`Cmd/Ctrl+C`), while buttons and clickable surfaces keep `user-select: none`. Focused text fields mount foreground `<input>` / `<textarea>` controls with `spellcheck="false"` inside `innerTextField` bounds so `Cmd/Ctrl+A/C/X/V/Z`, OS IMEs, Google Input Tools (via a native `.value` property observer), mouse drag-selection, and context menus run natively in the browser. Single-line `BasicTextField`, Material 3 `TextField`, and `OutlinedTextField` flows are verified in automated Playwright and Chrome runs; dedicated automated test suites for multiline `<textarea>`, `type="password"`, `readOnly`, and `Dialog`-hosted inputs are scheduled for `0.0.3`.
+- **Password Input & Form Submission:** Focused single-line password fields (`KeyboardType.Password`, `KeyboardType.NumberPassword`, or `SemanticsProperties.Password`) emit foreground `<input type="password">` elements. Native `<form>` submission hooks and `autocomplete` token mapping are scheduled for Phase 2.
+- **External Links & Security:** `DomUriHandler` restricts `openUri(...)` to safe web schemes (`https:`, `http:`, `mailto:`, `tel:`, or relative paths) and opens external tabs with `noopener,noreferrer`. Luta requires no `unsafe-eval` JavaScript code generation (only standard browser `wasm-unsafe-eval` / WebAssembly instantiation in strict Content Security Policies).

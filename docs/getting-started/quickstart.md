@@ -1,6 +1,9 @@
 # Quickstart
 
-This guide builds a minimal Compose Multiplatform web app rendered to native HTML DOM with `0 KB` Skiko.
+This guide builds a Compose Multiplatform web app rendered to native HTML DOM with `0 B` `skiko.wasm`.
+
+!!! tip "Fastest Start: Ready-to-Run GitHub Template"
+    If you want a complete Android + iOS + Desktop + Web (`wasmJs` + `js`) project already pinned to Kotlin `2.3.21`, Compose Multiplatform `1.10.1`, Material 3, and Luta `0.0.2`, clone or click **Use this template** on [`aryapreetam/luta-starter`](https://github.com/aryapreetam/luta-starter) (live: [DOM](https://aryapreetam.github.io/luta-starter/) · [Canvas](https://aryapreetam.github.io/luta-starter/canvas/)).
 
 ## 1. Write Shared UI (`commonMain`)
 
@@ -76,7 +79,7 @@ Create `src/wasmJsMain/resources/index.html`:
 ## 3. Run in Development
 
 ```bash
-# Fast dev loop (Kotlin/JS + Vite 8, preserves rememberSaveable state across edits)
+# Fast dev loop (Kotlin/JS + Vite 8, preserves plain remember + rememberSaveable across edits)
 ./gradlew hotRunJs
 
 # Kotlin/Wasm dev loop (Vite 8, full reload on recompile)
@@ -108,3 +111,15 @@ Serve `build/dist/wasmJs/productionExecutable/` locally (`python3 -m http.server
 - `document.querySelector('canvas')` returns `null`.
 - `document.querySelector('[data-testid="counter_btn"]')` returns the rendered DOM node.
 - Clicking increments `Clicks: 0` to `Clicks: 1` synchronously inside the browser click event.
+
+## 5. Compare DOM vs. Canvas on the Same Project
+
+Switch between Luta (`Engine.DOM`) and upstream Skia Canvas (`Engine.CANVAS`) from the command line without editing `build.gradle.kts`:
+
+```bash
+# 1. Build upstream Skia Canvas baseline (includes skiko.wasm)
+./gradlew clean wasmJsBrowserDistribution -Pluta.engine=CANVAS
+
+# 2. Switch to Luta native HTML DOM (0 B skiko.wasm)
+./gradlew clean wasmJsViteDistribution
+```

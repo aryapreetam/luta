@@ -256,7 +256,7 @@ $publicDirLine
                         port: $ipcPort,
                         path: '/recompile',
                         method: 'POST',
-                        timeout: 25000
+                        timeout: 180000
                       }, (res) => {
                         let data = '';
                         res.on('data', chunk => { data += chunk; });
@@ -281,7 +281,7 @@ $publicDirLine
                       });
 
                       req.on('timeout', () => {
-                        console.error('[luta] IPC compilation timed out after 25s.');
+                        console.error('[luta] IPC compilation timed out after 180s.');
                         req.destroy();
                         onCompileFinished(false);
                       });

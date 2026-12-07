@@ -1,5 +1,5 @@
 site_name: Luta
-site_description: Zero-Skiko native HTML DOM and SVG rendering engine for JetBrains Compose Multiplatform on Web (Wasm/JS).
+site_description: Zero-Skiko native HTML DOM rendering engine for JetBrains Compose Multiplatform on Web (Wasm/JS).
 site_url: https://aryapreetam.github.io/luta/
 repo_url: https://github.com/aryapreetam/luta
 repo_name: aryapreetam/luta
@@ -41,6 +41,9 @@ theme:
 
 plugins:
   - search
+  - blog:
+      archive: false
+      categories: false
 
 extra_css:
   - stylesheets/extra.css
@@ -75,5 +78,13 @@ nav:
       - Architecture: reference/architecture.md
       - Benchmarks: reference/benchmarks.md
       - Known Limitations: reference/known-limitations.md
-      - Live Wasm Demo: https://aryapreetam.github.io/luta/demo/
       - Roadmap: roadmap.md
+  - Blog:
+      - blog/index.md
+  - Live Apps:
+      - Playground (DOM): https://aryapreetam.github.io/luta/demo/
+      - Playground (Canvas): https://aryapreetam.github.io/luta/demo-canvas/
+      - Luta Starter Template (DOM): https://aryapreetam.github.io/luta-starter/
+      - Luta Starter Template (Canvas): https://aryapreetam.github.io/luta-starter/canvas/
+      - Material 3 Gallery (DOM): https://aryapreetam.github.io/compose-material-3-gallery/
+      - Now in Android CMP (DOM): https://aryapreetam.github.io/now-in-cmp/

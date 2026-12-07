@@ -12,14 +12,18 @@ kotlin {
     wasmJs {
         browser {
             commonWebpackConfig {
-                outputFileName = "demo.js"
+                outputFileName = "playground.js"
             }
         }
         binaries.executable()
     }
 
     js {
-        browser()
+        browser {
+            commonWebpackConfig {
+                outputFileName = "playground.js"
+            }
+        }
         binaries.executable()
     }
 
@@ -27,6 +31,7 @@ kotlin {
         commonMain.dependencies {
             implementation(compose.runtime)
             implementation(compose.foundation)
+            implementation(compose.animation)
             implementation(compose.ui)
         }
     }

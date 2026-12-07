@@ -329,4 +329,72 @@ class LutaPluginFunctionalTest {
             assertFalse(projectDir.resolve("build/processedResources/js/main/skiko.wasm").exists())
         }
     }
+
+    @Test
+    fun `Gradle property luta engine CANVAS overrides DSL DOM and devServer cleanly`() {
+        withTestProject(
+            """
+            import io.github.aryapreetam.luta.gradle.Engine
+
+            plugins {
+                id("io.github.aryapreetam.luta")
+            }
+
+            luta {
+                engine.set(Engine.DOM)
+                devServer {
+                    port.set(5173)
+                }
+            }
+
+            configurations.create("wasmJsCompileClasspath")
+
+            tasks.register("verifyOverride") {
+                val wasmExcludesSkiko = configurations.named("wasmJsCompileClasspath").map { cfg ->
+                    cfg.excludeRules.any { it.group == "org.jetbrains.skiko" }
+                }
+                val hasHotRunJs = tasks.names.contains("hotRunJs")
+                doLast {
+                    println("WASM_EXCLUDES=" + wasmExcludesSkiko.get())
+                    println("HAS_HOT_RUN_JS=" + hasHotRunJs)
+                }
+            }
+            """
+        ) { projectDir ->
+            val domResult = GradleRunner.create()
+                .withProjectDir(projectDir)
+                .withPluginClasspath()
+                .withArguments("verifyOverride", "--configuration-cache")
+                .build()
+            assertTrue(domResult.output.contains("WASM_EXCLUDES=true"))
+            assertTrue(domResult.output.contains("HAS_HOT_RUN_JS=true"))
+
+            val canvasResult = GradleRunner.create()
+                .withProjectDir(projectDir)
+                .withPluginClasspath()
+                .withArguments("verifyOverride", "-Pluta.engine=CANVAS", "--configuration-cache")
+                .build()
+            assertTrue(canvasResult.output.contains("WASM_EXCLUDES=false"))
+            assertTrue(canvasResult.output.contains("HAS_HOT_RUN_JS=false"))
+        }
+    }
+
+    @Test
+    fun `Invalid luta engine Gradle property fails fast with actionable message`() {
+        withTestProject(
+            """
+            plugins {
+                id("io.github.aryapreetam.luta")
+            }
+            """
+        ) { projectDir ->
+            val result = GradleRunner.create()
+                .withProjectDir(projectDir)
+                .withPluginClasspath()
+                .withArguments("tasks", "-Pluta.engine=WEBGPU")
+                .buildAndFail()
+
+            assertTrue(result.output.contains("Invalid -Pluta.engine='WEBGPU'. Expected DOM or CANVAS."))
+        }
+    }
 }

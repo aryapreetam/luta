@@ -109,22 +109,36 @@ class LutaPlugin : Plugin<Project> {
         internal fun isWasmSkikoConfiguration(name: String): Boolean {
             return name.contains("skiko", ignoreCase = true) && name.contains("wasm", ignoreCase = true)
         }
+
+        internal fun resolveEngineOverride(project: Project): Engine? {
+            val raw = project.providers.gradleProperty("luta.engine").orNull
+                ?: project.findProperty("luta.engine")?.toString()
+            val value = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+            return when (value.uppercase()) {
+                "DOM" -> Engine.DOM
+                "CANVAS" -> Engine.CANVAS
+                else -> throw GradleException(
+                    "Invalid -Pluta.engine='$value'. Expected DOM or CANVAS."
+                )
+            }
+        }
     }
 
     override fun apply(project: Project) {
+        val engineOverride = resolveEngineOverride(project)
         val extension = project.extensions.create("luta", LutaExtension::class.java).apply {
-            engine.convention(Engine.DOM)
+            engine.convention(engineOverride ?: Engine.DOM)
         }
 
         // Auto-configure useEsModules() on Kotlin/JS targets when engine is DOM
         project.plugins.withId("org.jetbrains.kotlin.multiplatform") {
             KmpTargetWiring.autoEnableJsEsModules(project) {
-                extension.engine.getOrElse(Engine.DOM) == Engine.DOM
+                (engineOverride ?: extension.engine.getOrElse(Engine.DOM)) == Engine.DOM
             }
         }
 
         project.afterEvaluate {
-            val activeEngine = extension.engine.get()
+            val activeEngine = engineOverride ?: extension.engine.get()
             val hasKmpPlugin = project.plugins.hasPlugin("org.jetbrains.kotlin.multiplatform")
             val webTargetNames = if (hasKmpPlugin) {
                 KmpTargetWiring.webTargetNames(project)
@@ -162,7 +176,7 @@ class LutaPlugin : Plugin<Project> {
                 extension.devServer.viteVersion.isPresent
 
             if (activeEngine != Engine.DOM) {
-                if (hasExplicitDevServerConfig) {
+                if (hasExplicitDevServerConfig && engineOverride == null) {
                     throw GradleException(
                         """
                         |FAILURE: luta.devServer cannot be configured when engine = Engine.CANVAS.

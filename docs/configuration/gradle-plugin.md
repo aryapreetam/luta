@@ -1,6 +1,6 @@
 # Gradle Plugin DSL
 
-Applying `id("io.github.aryapreetam.luta") version "0.0.1"` requires no configuration block for default behavior (`Engine.DOM`, `ReloadMode.HMR`, port `5173`, Vite `8.3.4`).
+Applying `id("io.github.aryapreetam.luta") version "0.0.2"` requires no configuration block for default behavior (`Engine.DOM`, `ReloadMode.HMR`, port `5173`, Vite `8.3.4`).
 
 ## Full Configuration Example
 
@@ -37,7 +37,7 @@ luta {
 
 | Value | Behavior |
 | :--- | :--- |
-| `ReloadMode.HMR` *(default)* | Watches `.kt` files, recompiles incrementally, and swaps JS modules in-place preserving `rememberSaveable` state. Falls back to full reload on Wasm or swap error. |
+| `ReloadMode.HMR` *(default)* | Watches `.kt` files, recompiles incrementally, and swaps JS modules in-place preserving both plain `remember` and `rememberSaveable` state (with automatic `SaveableStateRegistry` fallback on structural slot shifts, or full reload on Wasm / swap error). |
 | `ReloadMode.FULL_RELOAD` | Watches `.kt` files, recompiles incrementally, and triggers a full page reload. |
 | `ReloadMode.DISABLED` | Skips registering `hotRunJs` and `hotRunWasm` and skips dev IR build-cache injection. Keeps pure DOM engine substitution plus `wasmJsViteRun` / `wasmJsViteDistribution`. |
 
@@ -61,14 +61,46 @@ All registered tasks are compatible with Gradle Configuration Cache.
 
 ---
 
-## Core Artifact Coordinate Overrides (Maintainers)
+## `wasmJsBrowserDistribution` vs. `wasmJsViteDistribution` (and `.js.map`)
+
+Both tasks package the **exact same** Binaryen-optimized `.wasm` binary from `compileProductionExecutableKotlinWasmJsOptimize`. Their differences live in the JavaScript bundler step:
+
+| Aspect | `wasmJsBrowserDistribution` (Webpack 5) | `wasmJsViteDistribution` (Vite 8 + Rolldown) |
+| :--- | :--- | :--- |
+| **Supported engines** | `Engine.DOM` and `Engine.CANVAS` | `Engine.DOM` only |
+| **Emitted `.wasm` size** | Identical (runs after Binaryen) | Identical (runs after Binaryen) |
+| **JS entry & preloading** | Classic `<script src="...">` Webpack bundle | Native ESM `<script type="module">` + `<link rel="modulepreload">` |
+| **Source maps (`.js.map`)** | Emitted by default (`50 KiB–1.67 MiB`) via `//# sourceMappingURL=...` | Omitted (`0 B`) because `build.sourcemap` defaults to `false` |
+| **Bundling speed (measured)** | `889–3,907 ms` across repository samples | `176–369 ms` (`4.5x–10.6x` faster bundler step) |
+| **Tooling requirement** | Bundled Kotlin/Wasm Yarn setup | Invokes `npx --yes vite@8.3.4 build` on Node.js |
+
+### What `.js.map` Does
+`.js.map` is a **JavaScript Source Map** JSON file mapping minified JS bundle lines back to Kotlin-generated `.mjs` glue modules:
+
+- Browsers **do not** download `.js.map` during normal page loads (`FCP`), only when DevTools opens or crash reporters fetch maps.
+- Keeping `.js.map` enables readable stack traces in browser DevTools for the JS bootstrap layer, at the cost of larger deploy folders/zips and exposed module names. Vite omits it by default to keep deploy outputs minimal.
+
+### When to Choose Which
+- Use **`wasmJsViteDistribution`** for `Engine.DOM` production deploys when you want fast bundler execution, ES module preloading, and lean `dist/` folders with no `.js.map` files.
+- Use **`wasmJsBrowserDistribution`** when building `Engine.CANVAS` baselines (`-Pluta.engine=CANVAS`), when comparing DOM vs. Canvas under the identical bundler, when you want default `.js.map` DevTools stack traces, or in offline CI runners that avoid `npx`.
+
+---
+
+## Engine & Coordinate Overrides (CI & Maintainers)
+
+Override the active engine without modifying `build.gradle.kts` via `-Pluta.engine=DOM|CANVAS` (useful for side-by-side CI comparison builds against upstream Skia Canvas):
+
+```bash
+# Build Canvas baseline from the same codebase (retains Skiko, skips DOM substitution)
+./gradlew wasmJsBrowserDistribution -Pluta.engine=CANVAS
+```
 
 For local core engine development, override the substituted core group or version via Gradle properties:
 
 ```bash
 ./gradlew wasmJsBrowserDistribution \
   -Pluta.coreGroup=io.github.aryapreetam.luta \
-  -Pluta.coreVersion=0.0.1
+  -Pluta.coreVersion=0.0.2
 ```
 
 When `luta.coreVersion` ends with `-SNAPSHOT`, Luta sets `cacheChangingModulesFor(0, "seconds")` on web configurations.

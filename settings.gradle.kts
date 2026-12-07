@@ -37,4 +37,4 @@ plugins {
 }
 
 include(":samples:starter")
-include(":samples:demo")
+include(":samples:playground")

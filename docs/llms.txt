@@ -1,16 +1,16 @@
 # Luta
 
-> Zero-Skiko native HTML DOM and SVG rendering engine for JetBrains Compose Multiplatform on Web (`wasmJs` and `js`). Replaces Skia `<canvas>` (`skiko.wasm`) on web targets while leaving Android, iOS, and Desktop targets on upstream Compose.
+> Zero-Skiko native HTML DOM rendering engine for JetBrains Compose Multiplatform on Web (`wasmJs` and `js`). Provides a DOM rendering mode (`0 B` `skiko.wasm`) alongside an opt-out toggle back to upstream Skia `<canvas>` (`Engine.CANVAS`), while leaving Android, iOS, and Desktop targets on upstream Compose.
 
 ---
 
 ## 1. Coordinates & Compatibility
 
-- **Gradle Plugin:** `id("io.github.aryapreetam.luta") version "0.0.1"` (`io.github.aryapreetam.luta:luta-gradle-plugin:0.0.1` + `.gradle.plugin` marker on Maven Central)
+- **Gradle Plugin:** `id("io.github.aryapreetam.luta") version "0.0.2"` (`io.github.aryapreetam.luta:luta-gradle-plugin:0.0.2` + `.gradle.plugin` marker on Maven Central)
 - **Substituted Web Engine Modules (automatic):**
-  - `io.github.aryapreetam.luta:ui:0.0.1` (`ui-wasm-js`, `ui-js`)
-  - `io.github.aryapreetam.luta:ui-graphics:0.0.1` (`ui-graphics-wasm-js`, `ui-graphics-js`)
-  - `io.github.aryapreetam.luta:ui-text:0.0.1` (`ui-text-wasm-js`, `ui-text-js`)
+  - `io.github.aryapreetam.luta:ui:0.0.2` (`ui-wasm-js`, `ui-js`)
+  - `io.github.aryapreetam.luta:ui-graphics:0.0.2` (`ui-graphics-wasm-js`, `ui-graphics-js`)
+  - `io.github.aryapreetam.luta:ui-text:0.0.2` (`ui-text-wasm-js`, `ui-text-js`)
 - **Required Toolchain:** Compose Multiplatform `1.10.1`, Kotlin `2.3.21`, JDK `17+`, Gradle `8.x` / `9.x`.
 
 ---
@@ -45,7 +45,7 @@ plugins {
   kotlin("multiplatform") version "2.3.21"
   id("org.jetbrains.compose") version "1.10.1"
   id("org.jetbrains.kotlin.plugin.compose") version "2.3.21"
-  id("io.github.aryapreetam.luta") version "0.0.1"
+  id("io.github.aryapreetam.luta") version "0.0.2"
 }
 
 kotlin {
@@ -90,9 +90,10 @@ luta {
 
 ## 4. Tasks & Behavior
 
-- `./gradlew hotRunJs` — Kotlin/JS + Vite 8 watcher with in-place ES module swap preserving `rememberSaveable` state.
+- `./gradlew hotRunJs` — Kotlin/JS + Vite 8 watcher with two-tier in-place ES module swap preserving plain `remember` and `rememberSaveable` state (automatic `SaveableStateRegistry` fallback on structural edits).
 - `./gradlew hotRunWasm` — Kotlin/Wasm + Vite 8 watcher (full page reload on recompile).
 - `./gradlew wasmJsViteRun` — Static Vite 8 serve of dev Wasm output without file watching.
-- `./gradlew wasmJsBrowserDistribution` / `./gradlew wasmJsViteDistribution` — Production Wasm builds with `0 KB skiko.wasm`.
+- `./gradlew wasmJsBrowserDistribution` / `./gradlew wasmJsViteDistribution` — Production Wasm builds with `0 KB skiko.wasm` (pass `-Pluta.engine=CANVAS` to build an upstream Skiko Canvas baseline without modifying Gradle files).
 - `Modifier.testTag("id")` emits `data-testid="id"` directly on rendered HTML nodes.
+- Focused text fields mount foreground `<input>` (`singleLine` / `type="password"`) or `<textarea>` elements inside `innerTextField` bounds for native IME composition, Google Input Tools, drag-selection, and `Cmd/Ctrl+A/C/X/V/Z`.
 - Non-web configurations (`android*`, `ios*`, `jvm*`, metadata) are never modified.
