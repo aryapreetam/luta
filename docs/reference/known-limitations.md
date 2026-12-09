@@ -1,30 +1,72 @@
-# Known Limitations
+# Known Limitations & Capability Matrix (`0.0.3`)
 
-This page documents current constraints and supported capabilities in Luta `0.0.2`.
+This page documents Compose Multiplatform version coupling, supported web capabilities, and audited runtime gaps in Luta `0.0.3`.
 
 ## 1. Compose Multiplatform Version Coupling (`1.10.1`)
 
-Luta `0.0.2` compiles its `ui`, `ui-graphics`, and `ui-text` web artifacts against **Compose Multiplatform `1.10.1`** and **Kotlin `2.3.21`**.
+Luta `0.0.3` compiles its `ui`, `ui-graphics`, and `ui-text` web artifacts against **Compose Multiplatform `1.10.1`** and **Kotlin `2.3.21`**.
 
-- Most standard UI and Material 3 projects on this configuration run with `Engine.DOM` without modifying `commonMain` code, and can fall back to `Engine.CANVAS` at any time.
-- Applying Luta `0.0.2` to a project using a different Compose Multiplatform minor version logs a warning during dependency resolution and may fail to link against upstream `runtime` / `foundation` KLibs.
-- Support for newer releases (such as Kotlin `2.5` and Compose Multiplatform `1.13`) will follow based on developer demand.
+- Standard UI, Foundation, and Material 3 applications on this configuration run with `Engine.DOM` without modifying `commonMain` code and can switch back to `Engine.CANVAS` at any time.
+- Applying Luta `0.0.3` to a project using a different Compose Multiplatform version logs a warning during dependency resolution and can fail to link against upstream `runtime` or `foundation` KLibs.
+- Compose Multiplatform `1.13` and Kotlin `2.5` are **not** supported in `0.0.3`; alignment is planned for [`0.1.0`](../roadmap.md#upstream-baseline-alignment-010).
 
-## 2. Supported Compatibility & Web Primitives (`0.0.2`)
+---
 
-Luta substitutes `compose:ui:{ui,ui-graphics,ui-text}` while keeping upstream `compose:foundation`, `compose:material3`, `components-resources`, Coil 3, Navigation 3, and lifecycle/viewmodel KLibs untouched (`0 B` `skiko.wasm`, `0` `<canvas>`):
+## 2. Capability Matrix (`0.0.3`)
 
-- **Foundation & Text Input:** Pure-Kotlin `org.jetbrains.skiko.{OS, hostOs}`, `BreakIterator` (`Intl.Segmenter`), `CharProperties`, and `Picture`/`PictureRecorder` (`DragAndDropSource`).
-- **Custom Webfonts:** `LoadedFont` + `Font(...)` overloads backed by the W3C CSS `FontFace` API (`document.fonts`), supporting `preloadFont(Res.font.*)` and `Font(Res.font.*)` (including Indic/Devanagari scripts).
-- **Native DOM Interop:** `androidx.compose.ui.viewinterop.WebElementView` mounts real `HTMLElement` instances directly inside their Compose `LayoutNode` DOM host with coordinate, clip, z-order, and lifecycle parity.
-- **Images, Vectors & Coil 3:** Browser-native PNG/JPEG/WebP/GIF/SVG rendering (`PurePngDecoder`, `org.jetbrains.skia.{Bitmap, Image, Canvas, Data, Codec, Surface, svg.SVGDOM}`), `Bitmap.asComposeImageBitmap()`, `Canvas.nativeCanvas`, and SVG `<linearGradient>` / `<radialGradient>` fills.
-- **Effects & Accessibility:** `Modifier.blur` / `BlurEffect` (CSS `filter: blur()`), `ColorFilter.colorMatrix` & `LightingColorFilter` (sRGB SVG `<feColorMatrix>`), `PathEffect.dashPathEffect` (SVG `stroke-dasharray`), `Canvas.drawPoints` / `drawRawPoints`, `Path.iterator()`, and W3C ARIA projection (`role`, `aria-label`, `aria-checked`, `aria-selected`, `aria-disabled`, `aria-invalid`, `aria-live`).
+Luta substitutes `compose:ui:{ui,ui-graphics,ui-text}` on `wasmJs` and `js` configurations while leaving upstream `compose:foundation`, `compose:material3`, `components-resources`, Coil 3, Navigation 3, and lifecycle/viewmodel KLibs untouched (`0 B` `skiko.wasm`, `0` `<canvas>`).
 
-## 3. Custom Pixel Shaders, AGSL/RuntimeShader, and Heavy Immediate-Mode 2D/3D Canvas
+### Layout, Containers & Window Environment
 
-`Engine.DOM` targets standard UI layouts, Material 3, text, forms, images, vector drawables, SVG gradients/filters, and DOM interop. Custom SkSL/AGSL `RuntimeShader` programs, `ImageShader` tiling, `Canvas.drawVertices`, and heavy frame-by-frame immediate-mode 2D/3D Canvas games are outside its scope.
+| Capability | Status | Details & Workarounds |
+| :--- | :--- | :--- |
+| **CSS Flexbox & Grid Mapping (`DomLayoutClassifier`)** | **Supported** | Classifies container children purely from numeric `LayoutNode` bounds and border insets into CSS `display: flex` (`row` / `column`), `display: grid` (`minmax(0, 1fr)` + `place-items`), or `position: absolute` (`translate3d`) fallback within `<= 0.1px` invariance and zero component-name sniffing. |
+| **Nested Clips, Decoupled Shadows, `Dialog` & `Popup`** | **Supported** | Rounded and arbitrary SVG `<clipPath>` scopes, decoupled `<div data-luta-shadow>` layers, modal `Dialog`, and `Popup` overlays stay aligned with Compose `NodeCoordinator` bounds. |
+| **`WindowInsets` / `visualViewport` (`PlatformWindowInsets`)** | **Unsupported** | `LocalPlatformWindowInsets` returns `EmptyPlatformWindowInsets` (`PlatformInsets.Zero`), and `WindowInsetsRulers` returns `NoWindowInsetsAnimation`. `window.visualViewport` keyboard resizing and CSS `env(safe-area-inset-*)` values are not wired yet (`imePadding()` and `safeDrawingPadding()` evaluate to `0`). |
+| **RTL Layout Direction (`LayoutDirection.Rtl`)** | **Unsupported** | `DomComposeOwner.layoutDirection` and `DomGraphicsLayer` hardcode `LayoutDirection.Ltr`, and `Paragraph.web.kt` returns `ResolvedTextDirection.Ltr`. Automatic `<html dir="rtl">` detection is not implemented. |
 
-For screens or apps that require full Skia WebGL rendering, switch back at any time with zero `.kt` code changes:
+### Text, Fonts, Selection & Forms
+
+| Capability | Status | Details & Workarounds |
+| :--- | :--- | :--- |
+| **Custom Webfonts (`FontFace` API)** | **Supported** | `LoadedFont` and `Font(...)` overloads register font byte arrays via `document.fonts` (`preloadFont(Res.font.*)` and `Font(Res.font.*)`), including Indic/Devanagari glyph shaping. |
+| **Text Selection, IME & Clipboard** | **Supported** | Static text enables native `user-select: text` while buttons/clickable surfaces keep `user-select: none`. Focused fields mount foreground `<input>` (`singleLine` / `type="password"`) or `<textarea>` controls with `spellcheck="false"` inside `innerTextField` bounds for OS/browser IMEs, Google Input Tools, `Cmd/Ctrl+A/C/X/V/Z`, and drag selection. |
+| **`<form>`, `autocomplete` & `DomAutofillManager`** | **Supported** | Single-line inputs mount inside `<form data-luta-form="true" novalidate>`, intercept `submit` into `ImeAction` without page navigation, map all 36 `ContentType` flags plus `KeyboardType` fallbacks to HTML `autocomplete` tokens, and implement `AutofillManager.commit()` / `cancel()`. |
+| **Multiline `Paragraph` Offsets & `InlineTextContent`** | **Partial** | Single-line/wrapped block measurements (`width`, `height`, `lineCount`), `getCursorRect`, `getHorizontalPosition`, `getOffsetForPosition`, `getWordBoundary`, and `getLineForVerticalPosition` use the cached offscreen DOM probe (`div[data-luta-text-probe]`). `placeholderRects` returns `emptyList()` (blocking `Text(inlineContent = ...)`), and `getLineLeft`, `getLineStart`, `getLineEnd`, `getLineForOffset`, and `getRangeForRect` return single-line approximations rather than per-line wrapping offsets. |
+
+### Graphics, Canvas & Native DOM Interop
+
+| Capability | Status | Details & Workarounds |
+| :--- | :--- | :--- |
+| **CSS Shapes, SVG Paths, Gradients & Filters** | **Supported** | `drawRect`/`drawRoundRect`/blur/opacity map to CSS; arbitrary `Path` drawing, `drawPoints`, `Path.iterator()`, `dashPathEffect`, `<linearGradient>`/`<radialGradient>`, and `ColorFilter` (`<feColorMatrix>`) map to inline `<svg>`. |
+| **Images & Coil 3 / Skia Compat** | **Supported** | Browser-native PNG/JPEG/WebP/GIF/SVG rendering (`PurePngDecoder`, `org.jetbrains.skia.{Bitmap, Image, Canvas, Data, Codec, Surface, svg.SVGDOM}`), `Bitmap.asComposeImageBitmap()`, and `Canvas.nativeCanvas`. |
+| **Native DOM Interop (`WebElementView`)** | **Supported** | `androidx.compose.ui.viewinterop.WebElementView` mounts real `HTMLElement` instances directly inside their Compose `LayoutNode` DOM host with coordinate, clip, z-order, and Compose lifecycle (`onReset`/`onRelease`) parity. |
+| **`drawVertices`, `RuntimeShader`, `ImageShader` & `WebGLRenderTarget`** | **Unsupported** | `Canvas.drawVertices` is a no-op, `ActualImageShader` / `ActualCompositeShader` are stubs, custom SkSL/AGSL `RuntimeShader` programs are out of scope for `Engine.DOM`, and Compose Multiplatform `1.13` `WebGLRenderTarget` is unavailable. Embed a native `<canvas>` via `WebElementView` or switch to `Engine.CANVAS`. |
+
+### Input, Navigation, Accessibility & Testing
+
+| Capability | Status | Details & Workarounds |
+| :--- | :--- | :--- |
+| **Pointer Events, Synchronous Clicks & ARIA** | **Supported** | Dispatches `OnClick` semantics synchronously inside native browser click events (preserving transient user activation for popups/clipboard), and projects `role`, `aria-label`, `aria-checked`, `aria-selected`, `aria-disabled`, `aria-invalid`, `aria-live`, and `data-testid`. |
+| **Keyboard `Tab` / `Shift+Tab` Focus Traversal** | **Partial** | `DomComposeOwner.platformFocusOwner.requestOwnerFocus` returns `true` and forwards keyboard events to focused nodes/inputs, but `moveFocusInChildren`, `clearOwnerFocus`, and `getEmbeddedViewFocusRect` are stubs. Programmatic `Tab` / `Shift+Tab` traversal across Compose focusables and embedded `WebElementView` controls is not wired yet. |
+| **Browser History (`popstate`) / `BackHandler`** | **Partial** | `DomComposeOwner` provides `NavigationEventDispatcherOwner` to the composition, but browser `window` `popstate` events are not yet hooked to `NavigationEventDispatcher`. |
+| **Drag and Drop (`dragAndDropManager`)** | **Unsupported** | `DomComposeOwner.dragAndDropManager` is a no-op stub (`requestDragAndDropTransfer` and `registerTargetInterest` do not initiate HTML5 Drag and Drop). |
+| **Compose UI Tests (`rootForTest` / `ComposeUiTest`)** | **Unsupported** | `DomComposeOwner.rootForTest` throws `IllegalStateException("RootForTest is not supported in DomComposeOwner")`, and `ComposeUiTest` (`runComposeUiTest`) has no `webMain` DOM implementation. Use `./gradlew verifyWebParity` and browser E2E tools (Playwright) for web UI verification. |
+
+### Build, Optimization, Security & DevEx
+
+| Capability | Status | Details & Workarounds |
+| :--- | :--- | :--- |
+| **Production Binary Safety (`Optimization.Safe` & `validateWasmBinary`)** | **Supported** | `Optimization.Safe` (default) strips `--fast-math` and `--traps-never-happen` to preserve IEEE 754 `Float`/`Double` semantics and runtime traps; `validateWasmBinary` checks Wasm bytecode, exports (`memory`, `_start`), `*.import-object.mjs` symbol closure, and `0 B` Skiko artifacts before packaging. |
+| **Strict Content Security Policy & Link Hardening** | **Supported** | Verified with `0` violations under `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none';` (see [Security & CSP](security-csp.md)). `DomUriHandler` restricts `openUri(...)` to safe web schemes (`https:`, `http:`, `mailto:`, `tel:`, relative paths) with `noopener,noreferrer`. |
+| **Automatic Cache Isolation (`KotlinJsIrLink`)** | **Supported** | Luta tracks the active `Engine` and core artifact version on `KotlinJsIrLink` tasks and automatically clears stale JS IR incremental cache directories when upgrading versions or toggling `Engine.DOM` ↔ `Engine.CANVAS`. |
+| **Multi-Module HMR & Dev Server (`hotRunJs` / `hotRunWasm`)** | **Partial** | `hotRunJs` watches transitive `ProjectDependency` `src/` directories and swaps ES modules in place (`0` browser reloads; Tier-1 keeps `remember` + `rememberSaveable`, Tier-2 remounts via `SaveableStateRegistry` on structural `SlotTable` shifts). `hotRunWasm` triggers a full browser reload after Wasm recompilation because WebAssembly modules cannot be hot-swapped without resetting linear memory. |
+
+---
+
+## 3. Switching Back to `Engine.CANVAS`
+
+If an application requires SkSL/AGSL `RuntimeShader` programs, `Canvas.drawVertices`, `ComposeUiTest` on Skiko, or pixel-identical Canvas rendering, switch back with zero `.kt` code changes:
 
 ```kotlin
 luta {
@@ -32,22 +74,10 @@ luta {
 }
 ```
 
-Run `./gradlew clean` after switching engines (`Engine.DOM` ↔ `Engine.CANVAS`), and the first time you apply Luta to a project that was already built for web. This clears cached Skiko runtime files and Kotlin/JS IR caches left over from the previous engine.
+Or override on the command line for CI comparisons:
 
-## 4. Coordinate-Based DOM Positioning (Pre-Phase 2)
+```bash
+./gradlew wasmJsBrowserDistribution -Pluta.engine=CANVAS
+```
 
-In `0.0.2`, `DomComposeOwner` positions elements using Compose `NodeCoordinator` bounds translated to `transform: translate3d(x, y, 0px)` with incremental dirty-node reconciliation.
-
-- Browser zoom scales layout via Compose constraints rather than native CSS Flexbox text reflow.
-- Native CSS Flexbox / Grid mapping for `Row`, `Column`, and `Box` is planned for Phase 2 (see [Roadmap](../roadmap.md)).
-
-## 5. Wasm Hot Reload vs JS In-Place Swap
-
-- `hotRunJs` performs two-tier in-place ES module swaps with `0` browser reloads: Tier-1 keeps the `Composition` alive via a static generation `CompositionLocal` (preserving both plain `remember` and `rememberSaveable` across value, style, and layout edits), and Tier-2 falls back automatically to a `SaveableStateRegistry` remount if a structural composable edit shifts `SlotTable` slots (preserving `rememberSaveable`, still `0` reloads).
-- `hotRunWasm` performs a full browser reload after Wasm recompilation because WebAssembly modules cannot be hot-swapped in place without resetting linear memory.
-
-## 6. Web Selection, Password Autofill, and Link Hardening
-
-- **Text Selection & Clipboard:** Non-interactive text nodes allow native browser selection (`user-select: text`) and copy (`Cmd/Ctrl+C`), while buttons and clickable surfaces keep `user-select: none`. Focused text fields mount foreground `<input>` / `<textarea>` controls with `spellcheck="false"` inside `innerTextField` bounds so `Cmd/Ctrl+A/C/X/V/Z`, OS IMEs, Google Input Tools (via a native `.value` property observer), mouse drag-selection, and context menus run natively in the browser. Single-line `BasicTextField`, Material 3 `TextField`, and `OutlinedTextField` flows are verified in automated Playwright and Chrome runs; dedicated automated test suites for multiline `<textarea>`, `type="password"`, `readOnly`, and `Dialog`-hosted inputs are scheduled for `0.0.3`.
-- **Password Input & Form Submission:** Focused single-line password fields (`KeyboardType.Password`, `KeyboardType.NumberPassword`, or `SemanticsProperties.Password`) emit foreground `<input type="password">` elements. Native `<form>` submission hooks and `autocomplete` token mapping are scheduled for Phase 2.
-- **External Links & Security:** `DomUriHandler` restricts `openUri(...)` to safe web schemes (`https:`, `http:`, `mailto:`, `tel:`, or relative paths) and opens external tabs with `noopener,noreferrer`. Luta requires no `unsafe-eval` JavaScript code generation (only standard browser `wasm-unsafe-eval` / WebAssembly instantiation in strict Content Security Policies).
+Luta invalidates web resource copy tasks and `KotlinJsIrLink` incremental caches across `Engine.DOM` ↔ `Engine.CANVAS` switches. Run `./gradlew clean` the first time you apply Luta to a pre-existing web build directory if stale Skiko artifacts were copied manually.

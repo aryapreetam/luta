@@ -1,5 +1,6 @@
 package io.github.aryapreetam.luta.gradle
 
+import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertFalse
@@ -97,6 +98,9 @@ class LutaPluginUnitTest {
             val hmrConfigText = hmrConfig.readText()
             assertTrue(hmrConfigText.contains("event: 'luta:hmr-update'"))
             assertFalse(hmrConfigText.contains("type: 'full-reload'"))
+            assertFalse(hmrConfigText.contains("Cross-Origin-Embedder-Policy"))
+            assertFalse(hmrConfigText.contains("Cross-Origin-Opener-Policy"))
+            assertTrue(hmrConfigText.contains("'Cache-Control': 'no-cache'"))
 
             val fullReloadConfig = tempDir.resolve("reload/vite.config.mjs")
             ViteConfigGenerator.generateViteConfig(
@@ -196,6 +200,283 @@ class LutaPluginUnitTest {
             assertTrue(buildText.contains("const kgpNodeModules = '${nodeModulesDir.absolutePath.replace('\\', '/')}'"))
             assertTrue(buildText.contains("alias: kgpAliases"))
             assertTrue(buildText.contains("publicDir: '${publicDir.absolutePath.replace('\\', '/')}'"))
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `ParityScriptGenerator emits valid ESM script, JSON config, and accurate PNG pixel diff`() {
+        val tempDir = Files.createTempDirectory("luta-parity-unit-test").toFile()
+        try {
+            val runnerFile = tempDir.resolve("run-parity.mjs")
+            ParityScriptGenerator.generateRunnerScript(runnerFile)
+            assertTrue(runnerFile.isFile)
+
+            val configFile = tempDir.resolve("parity-config.json")
+            val jsDir = tempDir.resolve("js").apply { mkdirs() }
+            val wasmDir = tempDir.resolve("wasm").apply { mkdirs() }
+            val reportDir = tempDir.resolve("report")
+            ParityScriptGenerator.writeConfigJson(
+                configFile,
+                ParityRunConfig(
+                    projectName = "quote\"test\\app",
+                    reportDir = reportDir,
+                    viewportWidth = 1280,
+                    viewportHeight = 800,
+                    deviceScaleFactor = 1.0,
+                    rectTolerancePx = 0.1,
+                    maxPixelDiffPercent = 0.0,
+                    timeoutMs = 30000,
+                    playwrightSearchPaths = listOf(tempDir.resolve("node_modules").absolutePath),
+                    excludedResourceNames = listOf("skiko.wasm", "index.html"),
+                    js = ParityTargetConfig(jsDir, "app.mjs", null, null, null),
+                    wasmJs = ParityTargetConfig(wasmDir, "app.mjs", null, null, null)
+                )
+            )
+            val cfgText = configFile.readText()
+            assertTrue(cfgText.contains(""""quote\"test\\app""""))
+
+            val isWindows = System.getProperty("os.name").lowercase().contains("windows")
+            val nodeBin = if (isWindows) "node.exe" else "node"
+
+            val syntaxProc = ProcessBuilder(nodeBin, "--check", runnerFile.absolutePath)
+                .redirectErrorStream(true)
+                .start()
+            val syntaxOut = syntaxProc.inputStream.bufferedReader().readText()
+            assertTrue(syntaxProc.waitFor() == 0, "node --check failed: $syntaxOut")
+
+            val helperTestFile = tempDir.resolve("test-helpers.mjs")
+            val runnerUrl = runnerFile.toURI().toString()
+            helperTestFile.writeText(
+                """
+                import assert from 'node:assert/strict';
+                import { encodePngRgba, decodePng, diffPngBuffers, normalizeComputedStyle, compareSnapshots } from '$runnerUrl';
+
+                const w = 4, h = 4;
+                const rgbaA = new Uint8Array(w * h * 4).fill(255);
+                const rgbaB = new Uint8Array(rgbaA);
+                rgbaB[0] = 0; rgbaB[1] = 0; rgbaB[2] = 0;
+
+                const pngA = encodePngRgba(w, h, rgbaA);
+                const pngB = encodePngRgba(w, h, rgbaB);
+                const decoded = decodePng(pngA);
+                assert.equal(decoded.width, w);
+                assert.equal(decoded.height, h);
+
+                const same = diffPngBuffers(pngA, pngA);
+                assert.equal(same.diffPixels, 0);
+                assert.equal(same.diffPercent, 0);
+
+                const diff = diffPngBuffers(pngA, pngB);
+                assert.equal(diff.diffPixels, 1);
+                assert.equal(diff.totalPixels, 16);
+                const decodedDiff = decodePng(diff.diffPngBuffer);
+                assert.equal(decodedDiff.width, w);
+
+                assert.equal(
+                  normalizeComputedStyle('clipPath', 'url("http://127.0.0.1:51234/#luta-clip-42")'),
+                  'url("#luta-clip-N")'
+                );
+                assert.equal(
+                  normalizeComputedStyle('fontFamily', 'luta-font-_SettingInt_wght_400_0__55416_4_-ad4d8a63, Roboto'),
+                  normalizeComputedStyle('fontFamily', 'luta-font-0__SettingInt_wght_400__55416_4_-8763c5a3, Roboto')
+                );
+
+                const treeResult = compareSnapshots(
+                  { tag: 'DIV', testId: 'r', role: null, aria: {}, text: 'ok', rect: { x: 0, y: 0, width: 100, height: 50 }, styles: { clipPath: 'url("#luta-clip-1")', backgroundColor: 'rgb(0, 0, 0)' }, children: [] },
+                  { tag: 'DIV', testId: 'r', role: null, aria: {}, text: 'ok', rect: { x: 0.05, y: 0, width: 100, height: 50 }, styles: { clipPath: 'url("#luta-clip-9")', backgroundColor: 'rgb(0, 0, 0)' }, children: [] },
+                  0.1
+                );
+                assert.equal(treeResult.mismatches.length, 0);
+                console.log('NODE_HELPERS_OK');
+                """.trimIndent() + "\n"
+            )
+            val helperProc = ProcessBuilder(nodeBin, helperTestFile.absolutePath)
+                .redirectErrorStream(true)
+                .start()
+            val helperOut = helperProc.inputStream.bufferedReader().readText()
+            assertTrue(helperProc.waitFor() == 0 && helperOut.contains("NODE_HELPERS_OK"), "Node helper test failed: $helperOut")
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `generateViteConfig includes additional module srcDirs and generateIndexHtml logs HMR fallback reason`() {
+        val tempDir = Files.createTempDirectory("luta-multimodule-vite-test").toFile()
+        try {
+            val appDir = tempDir.resolve("app")
+            val sharedSrc = tempDir.resolve("shared-ui/src").apply { mkdirs() }
+            val designSrc = tempDir.resolve("design-system/src").apply { mkdirs() }
+            val entryFile = appDir.resolve("build/out/app.mjs").apply {
+                parentFile.mkdirs()
+                writeText("export {};")
+            }
+
+            val viteConfig = appDir.resolve("build/luta-vite/js/vite.config.mjs")
+            ViteConfigGenerator.generateViteConfig(
+                outputConfigFile = viteConfig,
+                projectRootDir = appDir,
+                rootDir = tempDir,
+                outputDir = entryFile.parentFile,
+                srcDir = appDir.resolve("src"),
+                additionalSrcDirs = listOf(sharedSrc, designSrc),
+                compileTaskPath = ":app:compileDevelopmentExecutableKotlinJs",
+                port = 5173,
+                ipcPort = 23456,
+                entryFile = entryFile,
+                enableHmr = true
+            )
+
+            val configText = viteConfig.readText()
+            assertTrue(configText.contains(sharedSrc.absolutePath.replace('\\', '/')))
+            assertTrue(configText.contains(designSrc.absolutePath.replace('\\', '/')))
+            assertTrue(configText.contains("for (const dir of watchedSrcDirs)"))
+            assertTrue(configText.contains("server.watcher.add(dir)"))
+
+            val indexHtml = appDir.resolve("build/luta-vite/js/index.html")
+            ViteConfigGenerator.generateIndexHtml(
+                outputHtmlFile = indexHtml,
+                resourcesDir = null,
+                entryFile = entryFile,
+                projectName = "app",
+                enableHmr = true
+            )
+            val htmlText = indexHtml.readText()
+            assertTrue(htmlText.contains("Falling back to full page reload"))
+            assertTrue(htmlText.contains("Missing entryPath in update payload"))
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    private fun buildMinimalWasmBytes(importModule: String, importField: String): ByteArray {
+        fun lenPrefixed(s: String): ByteArray {
+            val utf8 = s.encodeToByteArray()
+            return byteArrayOf(utf8.size.toByte()) + utf8
+        }
+        val header = byteArrayOf(0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00)
+        val typeSec = byteArrayOf(0x01, 0x04, 0x01, 0x60, 0x00, 0x00)
+        val importPayload = byteArrayOf(0x01) + lenPrefixed(importModule) + lenPrefixed(importField) + byteArrayOf(0x00, 0x00)
+        val importSec = byteArrayOf(0x02, importPayload.size.toByte()) + importPayload
+        val funcSec = byteArrayOf(0x03, 0x02, 0x01, 0x00)
+        val memSec = byteArrayOf(0x05, 0x03, 0x01, 0x00, 0x01)
+        val expSec = byteArrayOf(
+            0x07, 0x13, 0x02,
+            0x06, 'm'.code.toByte(), 'e'.code.toByte(), 'm'.code.toByte(), 'o'.code.toByte(), 'r'.code.toByte(), 'y'.code.toByte(),
+            0x02, 0x00,
+            0x06, '_'.code.toByte(), 's'.code.toByte(), 't'.code.toByte(), 'a'.code.toByte(), 'r'.code.toByte(), 't'.code.toByte(),
+            0x00, 0x01
+        )
+        val codeSec = byteArrayOf(0x0A, 0x06, 0x01, 0x04, 0x00, 0x10, 0x00, 0x0B)
+        return header + typeSec + importSec + funcSec + memSec + expSec + codeSec
+    }
+
+    @Test
+    fun `ValidateWasmBinaryTask validator script verifies valid Wasm and rejects broken or Skiko inputs`() {
+        val tempDir = Files.createTempDirectory("luta-wasm-validate-unit").toFile()
+        val isWindows = System.getProperty("os.name").lowercase().contains("windows")
+        val nodeBin = if (isWindows) "node.exe" else "node"
+        try {
+            val scriptFile = tempDir.resolve("validate-wasm.mjs")
+            ValidateWasmBinaryTask.generateValidatorScript(scriptFile)
+            assertTrue(scriptFile.isFile)
+
+            val syntaxProc = ProcessBuilder(nodeBin, "--check", scriptFile.absolutePath)
+                .redirectErrorStream(true)
+                .start()
+            val syntaxOut = syntaxProc.inputStream.bufferedReader().readText()
+            assertTrue(syntaxProc.waitFor() == 0, "node --check failed: $syntaxOut")
+
+            fun runValidator(wasmDir: File, reportFile: File): Pair<Int, String> {
+                val proc = ProcessBuilder(
+                    nodeBin,
+                    scriptFile.absolutePath,
+                    wasmDir.absolutePath,
+                    reportFile.absolutePath,
+                    "sample-app",
+                    "Safe"
+                ).redirectErrorStream(true).start()
+                val out = proc.inputStream.bufferedReader().readText()
+                return proc.waitFor() to out
+            }
+
+            // 1. Valid minimal Wasm + complete import-object -> PASS (v8-full-instance)
+            val validDir = tempDir.resolve("valid").apply { mkdirs() }
+            validDir.resolve("app.wasm").writeBytes(buildMinimalWasmBytes("js_code", "ping"))
+            validDir.resolve("app.import-object.mjs").writeText(
+                "export const importObject = { js_code: { ping: () => {} } };\n"
+            )
+            val validReport = tempDir.resolve("valid-report.json")
+            val (validCode, validOut) = runValidator(validDir, validReport)
+            assertTrue(validCode == 0, "Expected PASS for valid Wasm, got exit=$validCode: $validOut")
+            val validReportText = validReport.readText()
+            assertTrue(validReportText.contains(""""status": "PASS""""))
+            assertTrue(validReportText.contains(""""instantiationMode": "v8-full-instance""""))
+
+            // 2. Corrupted/truncated Wasm bytes -> FAIL
+            val corruptDir = tempDir.resolve("corrupt").apply { mkdirs() }
+            corruptDir.resolve("app.wasm").writeBytes(buildMinimalWasmBytes("js_code", "ping").copyOf(12))
+            corruptDir.resolve("app.import-object.mjs").writeText(
+                "export const importObject = { js_code: { ping: () => {} } };\n"
+            )
+            val (corruptCode, corruptOut) = runValidator(corruptDir, tempDir.resolve("corrupt-report.json"))
+            assertTrue(corruptCode != 0, "Expected failure on truncated Wasm")
+            assertTrue(corruptOut.contains("WebAssembly.validate failed"), "Unexpected output: $corruptOut")
+
+            // 3. Missing symbol binding in import-object -> FAIL
+            val missingImpDir = tempDir.resolve("missing-imp").apply { mkdirs() }
+            missingImpDir.resolve("app.wasm").writeBytes(buildMinimalWasmBytes("js_code", "ping"))
+            missingImpDir.resolve("app.import-object.mjs").writeText(
+                "export const importObject = { js_code: {} };\n"
+            )
+            val (missingCode, missingOut) = runValidator(missingImpDir, tempDir.resolve("missing-report.json"))
+            assertTrue(missingCode != 0, "Expected failure on missing import symbol")
+            assertTrue(missingOut.contains("Unresolved import"), "Unexpected output: $missingOut")
+
+            // 4. Forbidden Skiko artifact and Skiko import namespace -> FAIL
+            val skikoFileDir = tempDir.resolve("skiko-file").apply { mkdirs() }
+            skikoFileDir.resolve("app.wasm").writeBytes(buildMinimalWasmBytes("js_code", "ping"))
+            skikoFileDir.resolve("app.import-object.mjs").writeText(
+                "export const importObject = { js_code: { ping: () => {} } };\n"
+            )
+            skikoFileDir.resolve("skiko.wasm").writeBytes(byteArrayOf(0x00))
+            val (skikoFileCode, skikoFileOut) = runValidator(skikoFileDir, tempDir.resolve("skiko-file-report.json"))
+            assertTrue(skikoFileCode != 0, "Expected failure when skiko.wasm exists")
+            assertTrue(skikoFileOut.contains("Forbidden Skiko artifact"), "Unexpected output: $skikoFileOut")
+
+            val skikoImpDir = tempDir.resolve("skiko-imp").apply { mkdirs() }
+            skikoImpDir.resolve("app.wasm").writeBytes(buildMinimalWasmBytes("skiko", "init"))
+            skikoImpDir.resolve("app.import-object.mjs").writeText(
+                "export const importObject = { skiko: { init: () => {} } };\n"
+            )
+            val (skikoImpCode, skikoImpOut) = runValidator(skikoImpDir, tempDir.resolve("skiko-imp-report.json"))
+            assertTrue(skikoImpCode != 0, "Expected failure when Wasm imports from skiko")
+            assertTrue(skikoImpOut.contains("Forbidden Skiko import"), "Unexpected output: $skikoImpOut")
+
+            // 5. Luta pure-JS org.jetbrains.skiko.readBrowserPlatformInfo glue in js_code is allowed,
+            //    while unexpected js_code Skiko symbols and skiko.mjs glue references are rejected
+            val shimOkDir = tempDir.resolve("shim-ok").apply { mkdirs() }
+            shimOkDir.resolve("app.wasm").writeBytes(
+                buildMinimalWasmBytes("js_code", "org.jetbrains.skiko.readBrowserPlatformInfo")
+            )
+            shimOkDir.resolve("app.import-object.mjs").writeText(
+                "export const importObject = { js_code: { 'org.jetbrains.skiko.readBrowserPlatformInfo': () => '' } };\n"
+            )
+            val (shimOkCode, shimOkOut) = runValidator(shimOkDir, tempDir.resolve("shim-ok-report.json"))
+            assertTrue(shimOkCode == 0, "Expected Luta OS shim import to pass: $shimOkOut")
+
+            val jsCodeSkikoDir = tempDir.resolve("jscode-skiko").apply { mkdirs() }
+            jsCodeSkikoDir.resolve("app.wasm").writeBytes(
+                buildMinimalWasmBytes("js_code", "org.jetbrains.skiko.nativeInit")
+            )
+            jsCodeSkikoDir.resolve("app.import-object.mjs").writeText(
+                "export const importObject = { js_code: { 'org.jetbrains.skiko.nativeInit': () => {} } };\n"
+            )
+            val (jsCodeSkikoCode, jsCodeSkikoOut) = runValidator(jsCodeSkikoDir, tempDir.resolve("jscode-skiko-report.json"))
+            assertTrue(jsCodeSkikoCode != 0, "Expected failure for non-allowlisted js_code skiko import")
+            assertTrue(jsCodeSkikoOut.contains("Forbidden Skiko import"), "Unexpected output: $jsCodeSkikoOut")
         } finally {
             tempDir.deleteRecursively()
         }

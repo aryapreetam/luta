@@ -76,7 +76,7 @@ jobs:
         run: |
           if [ -n "${ANDROID_HOME:-}" ] && [ ! -d "$ANDROID_HOME/platforms/android-33" ]; then
             echo "Installing Android SDK platform android-33 required by compose-multiplatform-core..."
-            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-33" >/dev/null
+            (set +o pipefail; yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-33" >/dev/null)
           fi
           CORE_TEMP_M2="${RUNNER_TEMP}/luta-core-raw-m2"
           mkdir -p "$CORE_TEMP_M2"

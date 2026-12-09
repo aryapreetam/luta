@@ -1,16 +1,20 @@
 # Gradle Plugin DSL
 
-Applying `id("io.github.aryapreetam.luta") version "0.0.2"` requires no configuration block for default behavior (`Engine.DOM`, `ReloadMode.HMR`, port `5173`, Vite `8.3.4`).
+Applying `id("io.github.aryapreetam.luta") version "0.0.3"` requires no configuration block for default behavior (`Engine.DOM`, `Optimization.Safe`, `ReloadMode.HMR`, port `5173`, Vite `8.3.4`).
 
 ## Full Configuration Example
 
 ```kotlin
 import io.github.aryapreetam.luta.gradle.Engine
+import io.github.aryapreetam.luta.gradle.Optimization
 import io.github.aryapreetam.luta.gradle.ReloadMode
 
 luta {
   // Engine.DOM (default) or Engine.CANVAS (disables Luta and retains Skiko)
   engine.set(Engine.DOM)
+
+  // Production Wasm optimization policy: Optimization.Safe (default) or Optimization.Aggressive
+  optimization.set(Optimization.Safe)
 
   // Optional — valid only when engine is Engine.DOM
   devServer {
@@ -41,6 +45,15 @@ luta {
 | `ReloadMode.FULL_RELOAD` | Watches `.kt` files, recompiles incrementally, and triggers a full page reload. |
 | `ReloadMode.DISABLED` | Skips registering `hotRunJs` and `hotRunWasm` and skips dev IR build-cache injection. Keeps pure DOM engine substitution plus `wasmJsViteRun` / `wasmJsViteDistribution`. |
 
+### `luta.optimization` (`Optimization`)
+
+Valid only when `engine` is `Engine.DOM` (overrideable on CLI via `-Pluta.optimization=Safe|Aggressive`).
+
+| Value | Behavior |
+| :--- | :--- |
+| `Optimization.Safe` *(default)* | Strips `--fast-math`, `-ffm`, `--traps-never-happen`, and `-tnh` from `compileProductionExecutableKotlinWasmJsOptimize` so strict IEEE 754 floating-point semantics and runtime traps are preserved alongside WasmGC dead-code elimination. |
+| `Optimization.Aggressive` | Retains all upstream Kotlin/Wasm Binaryen passes and appends `--strip-producers` and `--converge` for minimum `.wasm` payload size. |
+
 ### `luta.devServer.port` & `luta.devServer.viteVersion`
 
 - `port`: Preferred localhost port for Vite (default `5173`). Automatically picks a free port if occupied.
@@ -55,7 +68,9 @@ luta {
 | `hotRunJs` | `js` | Continuous `.kt` watcher + Vite 8 server with state-preserved in-place JS swap (`ReloadMode.HMR`) or full reload (`ReloadMode.FULL_RELOAD`). |
 | `hotRunWasm` | `wasmJs` | Continuous `.kt` watcher + Vite 8 server with full page reload on recompile. |
 | `wasmJsViteRun` | `wasmJs` | Serves development Wasm output via Vite 8 without file watching. |
-| `wasmJsViteDistribution` | `wasmJs` | Bundles Binaryen-optimized production Wasm output (`productionExecutable/optimized`) via Vite 8 + Rolldown. |
+| `wasmJsViteDistribution` | `wasmJs` | Bundles Binaryen-optimized production Wasm output (`productionExecutable/optimized`) via Vite 8 + Rolldown after running `validateWasmBinary`. |
+| `validateWasmBinary` | `wasmJs` | Verifies production `.wasm` bytecode, `memory`/`_start` exports, `*.import-object.mjs` closure via Node V8, and `0 B` Skiko artifacts. |
+| `verifyWebParity` | `js`, `wasmJs` | Runs JS and Wasm outputs in headless Chromium and compares DOM tree, bounding boxes, computed styles, ARIA attributes, and rendered pixels. |
 
 All registered tasks are compatible with Gradle Configuration Cache.
 
@@ -100,7 +115,7 @@ For local core engine development, override the substituted core group or versio
 ```bash
 ./gradlew wasmJsBrowserDistribution \
   -Pluta.coreGroup=io.github.aryapreetam.luta \
-  -Pluta.coreVersion=0.0.2
+  -Pluta.coreVersion=0.0.3
 ```
 
 When `luta.coreVersion` ends with `-SNAPSHOT`, Luta sets `cacheChangingModulesFor(0, "seconds")` on web configurations.

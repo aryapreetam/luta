@@ -11,6 +11,7 @@ on:
       - 'luta-plugin/src/main/kotlin/**'
       - 'README.md'
       - 'CHANGELOG.md'
+      - '.github/workflows/deploy-docs.yml'
   push:
     branches: [ main ]
     paths:
@@ -21,6 +22,9 @@ on:
       - 'luta-plugin/src/main/kotlin/**'
       - 'README.md'
       - 'CHANGELOG.md'
+      - '.github/workflows/deploy-docs.yml'
+    tags:
+      - 'v*'
   workflow_dispatch:
 
 permissions:
@@ -43,14 +47,32 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          submodules: true
 
       - name: Determine deployment eligibility
         id: check-deploy
         run: |
+          set -euo pipefail
           if [ "${{ github.event_name }}" = "pull_request" ]; then
+            echo "Pull request build: validating MkDocs only."
             echo "should_deploy=false" >> "$GITHUB_OUTPUT"
-          else
+            exit 0
+          fi
+
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "Manual dispatch: deploying Pages unconditionally."
             echo "should_deploy=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          LIB_VERSION=$(grep '^libVersion=' gradle.properties | cut -d'=' -f2 | tr -d '[:space:]')
+          EXPECTED_TAG="v${LIB_VERSION}"
+          if git rev-parse -q --verify "refs/tags/${EXPECTED_TAG}" >/dev/null; then
+            echo "Tag ${EXPECTED_TAG} exists; proceeding with live Pages build and deploy."
+            echo "should_deploy=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Tag ${EXPECTED_TAG} does not exist yet; skipping Pages deploy until release tag publishes ${LIB_VERSION}."
+            echo "should_deploy=false" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Set up Python
@@ -69,27 +91,83 @@ jobs:
           touch site/.nojekyll
 
       - name: Set up JDK
+        if: steps.check-deploy.outputs.should_deploy == 'true'
         uses: actions/setup-java@v5
         with:
           distribution: 'zulu'
           java-version: '21'
 
       - name: Setup Gradle
+        if: steps.check-deploy.outputs.should_deploy == 'true'
         uses: gradle/actions/setup-gradle@v4
 
       - name: Set up Node.js for Vite bundling
+        if: steps.check-deploy.outputs.should_deploy == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: '20'
 
-      - name: Build Starter & Playground Canvas Baselines (-Pluta.engine=CANVAS)
+      - name: Ensure Luta core artifacts exist in Central or local Maven
+        if: steps.check-deploy.outputs.should_deploy == 'true'
+        run: |
+          set -euo pipefail
+          LIB_GROUP=$(grep '^libGroup=' gradle.properties | cut -d'=' -f2 | tr -d '[:space:]')
+          LIB_VERSION=$(grep '^libVersion=' gradle.properties | cut -d'=' -f2 | tr -d '[:space:]')
+          COMPOSE_VERSION=$(grep '^compose = ' gradle/libs.versions.toml | cut -d'"' -f2 | tr -d '[:space:]')
+          GROUP_PATH="${LIB_GROUP//.//}"
+          POM_URL="https://repo1.maven.org/maven2/${GROUP_PATH}/ui/${LIB_VERSION}/ui-${LIB_VERSION}.pom"
+          if curl -fsI "$POM_URL" >/dev/null 2>&1; then
+            echo "Found ${LIB_GROUP}:ui:${LIB_VERSION} on Maven Central."
+            exit 0
+          fi
+
+          echo "Maven Central artifact ${LIB_GROUP}:ui:${LIB_VERSION} not live yet; staging local core artifacts from submodule..."
+          if [ -n "${ANDROID_HOME:-}" ] && [ ! -d "$ANDROID_HOME/platforms/android-33" ]; then
+            (set +o pipefail; yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-33" >/dev/null)
+          fi
+          CORE_TEMP_M2="${RUNNER_TEMP}/luta-core-raw-m2"
+          mkdir -p "$CORE_TEMP_M2"
+          (
+            cd core
+            ./gradlew \
+              :compose:ui:ui:publishJsPublicationToMavenLocal \
+              :compose:ui:ui:publishWasmJsPublicationToMavenLocal \
+              :compose:ui:ui-graphics:publishJsPublicationToMavenLocal \
+              :compose:ui:ui-graphics:publishWasmJsPublicationToMavenLocal \
+              :compose:ui:ui-text:publishJsPublicationToMavenLocal \
+              :compose:ui:ui-text:publishWasmJsPublicationToMavenLocal \
+              --max-workers=2 \
+              -Dmaven.repo.local="$CORE_TEMP_M2" \
+              -Dorg.gradle.jvmargs="-Xmx6g -XX:+UseParallelGC -Dkotlin.daemon.jvm.options=-Xmx3g,-XX:MaxMetaspaceSize=1g -Dlint.nullness.ignore-deprecated=true -Dorg.gradle.configuration-cache.internal.load-after-store=false" \
+              -Pjetbrains.publication.version.COMPOSE="${COMPOSE_VERSION}-luta-SNAPSHOT"
+          )
+          python3 scripts/package-core-web.py \
+            --source-repo "$CORE_TEMP_M2" \
+            --source-version "${COMPOSE_VERSION}-luta-SNAPSHOT" \
+            --compose-version "$COMPOSE_VERSION" \
+            --group "$LIB_GROUP" \
+            --version "$LIB_VERSION" \
+            --output-dir "${RUNNER_TEMP}/luta-core-staging" \
+            --install-local
+
+      - name: Build Starter & Playground Canvas Baselines (CMP 1.10.1, -Pluta.engine=CANVAS)
+        if: steps.check-deploy.outputs.should_deploy == 'true'
         run: |
           ./gradlew :samples:starter:wasmJsBrowserDistribution :samples:playground:wasmJsBrowserDistribution -Pluta.engine=CANVAS --no-configuration-cache
           mkdir -p site/starter-canvas site/demo-canvas
           cp -r samples/starter/build/dist/wasmJs/productionExecutable/* site/starter-canvas/
           cp -r samples/playground/build/dist/wasmJs/productionExecutable/* site/demo-canvas/
 
+      - name: Build Playground Canvas Latest Baseline (CMP 1.13.0 + Kotlin 2.5.0)
+        if: steps.check-deploy.outputs.should_deploy == 'true'
+        run: |
+          rm -rf samples/playground/build/dist/wasmJs/productionExecutable
+          ./gradlew :samples:playground:wasmJsBrowserDistribution -Pluta.engine=CANVAS -PcmpProfile=1.13 --rerun-tasks --no-configuration-cache
+          mkdir -p site/playground-canvas-latest
+          cp -r samples/playground/build/dist/wasmJs/productionExecutable/* site/playground-canvas-latest/
+
       - name: Build Live Zero-Skiko Wasm Starter & Playground (Vite DOM)
+        if: steps.check-deploy.outputs.should_deploy == 'true'
         run: |
           ./gradlew :samples:starter:wasmJsViteDistribution :samples:playground:wasmJsViteDistribution --no-configuration-cache
           SKIKO=$(find samples/starter/build/dist/wasmJs/vite samples/playground/build/dist/wasmJs/vite -name "*skiko*")

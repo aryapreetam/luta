@@ -5,7 +5,6 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector2D
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.VectorConverter
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -21,17 +20,17 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -44,6 +43,7 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
@@ -62,16 +62,19 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -104,7 +107,7 @@ private val Palettes = listOf(
 
 private val SampleInputs = listOf(
     "English" to "Zero Skiko DOM Engine",
-    "संस्कृतम्" to "लूता सुजालं निर्माति",
+    "संस्कृतम्" to "नमस्ते लूता",
     "日本語" to "こんにちは Luta",
     "Emoji" to "⚡ 0 KB Skiko · Native DOM"
 )
@@ -113,15 +116,17 @@ private val SampleInputs = listOf(
 @Composable
 fun PlaygroundApp() {
     var clicks by rememberSaveable { mutableIntStateOf(3) }
-    var note by rememberSaveable { mutableStateOf("लूता सुजालं निर्माति") }
+    var note by rememberSaveable { mutableStateOf("नमस्ते लूता") }
     var themeIndex by rememberSaveable { mutableIntStateOf(0) }
     var wideLayout by rememberSaveable { mutableStateOf(false) }
-    var ariaChecked by rememberSaveable { mutableStateOf(true) }
-    var ariaSwitched by rememberSaveable { mutableStateOf(false) }
+    var formEmail by rememberSaveable { mutableStateOf("") }
+    var formPassword by remember { mutableStateOf("") }
+    var submittedEmail by rememberSaveable { mutableStateOf("") }
     var selectedDate by rememberSaveable { mutableStateOf("2026-12-06") }
     var showOverlayDialog by remember { mutableStateOf(false) }
-    var linkClicks by remember { mutableIntStateOf(0) }
     var inputFocused by remember { mutableStateOf(false) }
+    var formEmailFocused by remember { mutableStateOf(false) }
+    var formPasswordFocused by remember { mutableStateOf(false) }
 
     val density = LocalDensity.current
     var viewportWidthPx by remember { mutableIntStateOf(1024) }
@@ -180,6 +185,7 @@ fun PlaygroundApp() {
                 modifier = Modifier.fillMaxWidth()
             ) {
                 CounterCard(
+                    isDomEngine = isDomEngine,
                     clicks = clicks,
                     palette = palette,
                     onIncrement = { clicks++ },
@@ -199,23 +205,30 @@ fun PlaygroundApp() {
                     note = note,
                     palette = palette
                 )
-                VectorSvgCard(
-                    clicks = clicks,
-                    palette = palette
-                )
-                AriaActivationCard(
-                    checked = ariaChecked,
-                    onCheckedChange = { ariaChecked = it },
-                    switched = ariaSwitched,
-                    onSwitchedChange = { ariaSwitched = it },
-                    linkClicks = linkClicks,
-                    onLinkActivated = { linkClicks++ },
-                    palette = palette
-                )
                 WebInteropCard(
+                    isDomEngine = isDomEngine,
                     selectedDate = selectedDate,
                     onDateChange = { selectedDate = it },
                     onOpenDialog = { showOverlayDialog = true },
+                    palette = palette
+                )
+                FormAutofillCard(
+                    isDomEngine = isDomEngine,
+                    email = formEmail,
+                    onEmailChange = { formEmail = it },
+                    password = formPassword,
+                    onPasswordChange = { formPassword = it },
+                    submittedEmail = submittedEmail,
+                    onSubmitForm = { submittedEmail = formEmail },
+                    emailFocused = formEmailFocused,
+                    onEmailFocusChange = { formEmailFocused = it },
+                    passwordFocused = formPasswordFocused,
+                    onPasswordFocusChange = { formPasswordFocused = it },
+                    palette = palette
+                )
+                VectorSvgCard(
+                    isDomEngine = isDomEngine,
+                    clicks = clicks,
                     palette = palette
                 )
             }
@@ -246,7 +259,11 @@ fun PlaygroundApp() {
                     )
                 )
                 BasicText(
-                    text = "Because Engine.DOM mounts WebElementView inside its LayoutNode DOM subtree, this Compose Dialog stacks cleanly above the native <input type=\"date\"> picker (selected: $selectedDate) without z-order punch-through.",
+                    text = if (isDomEngine) {
+                        "Engine.DOM mounts WebElementView inside its LayoutNode DOM subtree, so this Compose Dialog stacks cleanly above the native <input type=\"date\"> picker (selected: $selectedDate) without z-order punch-through."
+                    } else {
+                        "Engine.CANVAS renders WebElementView in a separate overlay layer above <canvas>, so the native <input type=\"date\"> picker (selected: $selectedDate) punches through this Compose Dialog and modal scrim."
+                    },
                     style = bodyTextStyle()
                 )
                 Row(
@@ -300,7 +317,7 @@ private fun HeaderCard(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 BasicText(
-                    text = "Luta Playground",
+                    text = "Luta HMR Works",
                     style = TextStyle(
                         fontSize = 22.sp,
                         fontWeight = FontWeight.Bold,
@@ -420,7 +437,11 @@ private fun HeaderCard(
         }
 
         BasicText(
-            text = "Shared commonMain Compose Foundation UI with zero Material 3. Inspect real <button>, <span>, <svg>, ARIA attributes, and WebElementView DOM nodes, test Cmd/Ctrl+F text search, or type with Google Input Tools / OS IME.",
+            text = if (isDomEngine) {
+                "Shared commonMain Compose Foundation UI with zero Material 3. Inspect real <button>, <form>, <input>, <span>, <svg>, and WebElementView DOM nodes, drag-select text, or type with Google Input Tools / OS IME."
+            } else {
+                "Identical commonMain Compose Foundation UI running on JetBrains Skia Canvas (Engine.CANVAS). Compare <canvas> rendering against Engine.DOM's native HTML, SVG, <form>, text selection, and overlay stacking."
+            },
             style = TextStyle(
                 fontSize = 13.5.sp,
                 lineHeight = 20.sp,
@@ -494,6 +515,7 @@ private fun LayoutModeIconButton(
 
 @Composable
 private fun CounterCard(
+    isDomEngine: Boolean,
     clicks: Int,
     palette: AccentPalette,
     onIncrement: () -> Unit,
@@ -575,7 +597,11 @@ private fun CounterCard(
         }
 
         CalloutStrip(
-            text = "DevTools check: Right-click +1 -> <button data-testid=\"playground_increment\"> · 0 <canvas> nodes"
+            text = if (isDomEngine) {
+                "DevTools check: Right-click +1 -> <button data-testid=\"playground_increment\"> · 0 <canvas> nodes"
+            } else {
+                "Canvas baseline: Controls paint into one <canvas>; Skiko blocks the right-click contextmenu."
+            }
         )
     }
 }
@@ -722,12 +748,12 @@ private fun SearchableDomCard(
 ) {
     PlaygroundCard(
         tag = "card_dom_text",
-        eyebrow = "03 · FIND-IN-PAGE & NATIVE SELECTION",
-        title = "Real Text Nodes vs Canvas Bitmaps",
+        eyebrow = "03 · NATIVE TEXT SELECTION & COPY",
+        title = "Selectable DOM Text vs Canvas Bitmaps",
         palette = palette
     ) {
         BasicText(
-            text = "Try pressing Cmd/Ctrl+F and searching for \"Devanagari\" or your typed phrase, or drag-select text below to copy it natively.",
+            text = "Drag-select any line below to copy it, right-click for browser Copy/Search menus, or press Cmd/Ctrl+F to highlight visible text in place.",
             style = bodyTextStyle()
         )
 
@@ -742,9 +768,9 @@ private fun SearchableDomCard(
         ) {
             BasicText(
                 text = if (isDomEngine) {
-                    "engine = \"Engine.DOM\" · skiko = 0 KB"
+                    "engine = \"Engine.DOM\" · skiko.wasm = 0 B"
                 } else {
-                    "engine = \"Engine.CANVAS\" · skiko = 8.24 MiB"
+                    "engine = \"Engine.CANVAS\" · renderer = \"Skia <canvas>\""
                 },
                 style = monoStyle(palette.primary)
             )
@@ -753,7 +779,7 @@ private fun SearchableDomCard(
                 style = monoStyle(TextPrimary)
             )
             BasicText(
-                text = "keywords = [\"Devanagari\", \"Accessibility\", \"SVG\"]",
+                text = "keywords = [\"Devanagari\", \"Selection\", \"SVG\"]",
                 style = monoStyle(TextSecondary)
             )
             BasicText(
@@ -764,24 +790,276 @@ private fun SearchableDomCard(
         }
 
         CalloutStrip(
-            text = "Canvas comparison: Skia draws bitmap pixels, so browser Find-in-Page & DOM inspection stay blind."
+            text = if (isDomEngine) {
+                "DOM output: real <span> nodes with user-select: text, native Copy, and contextmenu."
+            } else {
+                "Canvas output: non-selectable pixels (user-select: none) with right-click contextmenu blocked."
+            }
+        )
+    }
+}
+
+@Composable
+private fun WebInteropCard(
+    isDomEngine: Boolean,
+    selectedDate: String,
+    onDateChange: (String) -> Unit,
+    onOpenDialog: () -> Unit,
+    palette: AccentPalette
+) {
+    PlaygroundCard(
+        tag = "card_interop",
+        eyebrow = "04 · NATIVE HTML INTEROP & Z-ORDER",
+        title = "WebElementView Inside Compose",
+        palette = palette
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(BgSurface)
+                .border(1.dp, BorderSubtle, RoundedCornerShape(10.dp))
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            NativeDateInputInterop(
+                value = selectedDate,
+                accentHex = palette.hex,
+                onValueChange = onDateChange,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(38.dp)
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ActionButton(
+                    label = "Open Compose Dialog",
+                    tag = "playground_open_dialog",
+                    description = "Open a Compose Dialog over WebElementView",
+                    bg = palette.primary,
+                    fg = Color.White,
+                    border = palette.primary,
+                    onClick = onOpenDialog
+                )
+                BasicText(
+                    text = selectedDate.ifEmpty { "(none)" },
+                    modifier = Modifier.testTag("playground_date_mirror"),
+                    style = monoStyle(TextSecondary)
+                )
+            }
+        }
+
+        BasicText(
+            text = if (isDomEngine) {
+                "Mounts a native <input type=\"date\"> inside its Compose LayoutNode DOM host so rounded clipping and Compose Dialog z-order stay intact."
+            } else {
+                "Canvas overlays native HTML widgets above <canvas>. Click \"Open Compose Dialog\" to watch <input type=\"date\"> punch through the modal."
+            },
+            style = bodyTextStyle()
+        )
+
+        CalloutStrip(
+            text = if (isDomEngine) {
+                "DOM stacking: Dialog scrim and card cleanly cover <input type=\"date\">."
+            } else {
+                "Canvas contrast: <input type=\"date\"> punches above the Dialog scrim and card."
+            }
+        )
+    }
+}
+
+@Composable
+private fun FormAutofillCard(
+    isDomEngine: Boolean,
+    email: String,
+    onEmailChange: (String) -> Unit,
+    password: String,
+    onPasswordChange: (String) -> Unit,
+    submittedEmail: String,
+    onSubmitForm: () -> Unit,
+    emailFocused: Boolean,
+    onEmailFocusChange: (Boolean) -> Unit,
+    passwordFocused: Boolean,
+    onPasswordFocusChange: (Boolean) -> Unit,
+    palette: AccentPalette
+) {
+    PlaygroundCard(
+        tag = "card_form_autofill",
+        eyebrow = "05 · <FORM>, AUTOFILL & CONTEXT MENU",
+        title = "Native Forms & Right-Click Menu",
+        palette = palette
+    ) {
+        BasicText(
+            text = if (isDomEngine) {
+                "Single-line fields mount inside <form data-luta-form=\"true\"> with HTML autocomplete tokens. Press Enter to submit or right-click a field for Paste / Spellcheck."
+            } else {
+                "Canvas renders fields into pixels with an offscreen autocomplete=\"off\" backing element outside <form>, while right-click contextmenu is suppressed."
+            },
+            style = bodyTextStyle()
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(BgSurface)
+                .border(1.dp, BorderSubtle, RoundedCornerShape(10.dp))
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(38.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(BgCard)
+                    .border(
+                        width = if (emailFocused) 2.dp else 1.dp,
+                        color = if (emailFocused) palette.primary else BorderSubtle,
+                        shape = RoundedCornerShape(8.dp)
+                    )
+                    .padding(horizontal = 10.dp),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                if (email.isEmpty()) {
+                    BasicText(
+                        text = "Email (ContentType.EmailAddress)",
+                        style = TextStyle(
+                            fontSize = 13.sp,
+                            fontFamily = FontFamily.SansSerif,
+                            color = TextMuted
+                        )
+                    )
+                }
+                BasicTextField(
+                    value = email,
+                    onValueChange = onEmailChange,
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Email,
+                        imeAction = ImeAction.Done
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onDone = { onSubmitForm() }
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { onEmailFocusChange(it.isFocused) }
+                        .testTag("playground_form_email")
+                        .semantics { contentType = ContentType.EmailAddress },
+                    textStyle = TextStyle(
+                        fontSize = 13.sp,
+                        fontFamily = FontFamily.SansSerif,
+                        color = TextPrimary
+                    )
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(38.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(BgCard)
+                        .border(
+                            width = if (passwordFocused) 2.dp else 1.dp,
+                            color = if (passwordFocused) palette.primary else BorderSubtle,
+                            shape = RoundedCornerShape(8.dp)
+                        )
+                        .padding(horizontal = 10.dp),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    if (password.isEmpty()) {
+                        BasicText(
+                            text = "New password (NewPassword)",
+                            style = TextStyle(
+                                fontSize = 13.sp,
+                                fontFamily = FontFamily.SansSerif,
+                                color = TextMuted
+                            )
+                        )
+                    }
+                    BasicTextField(
+                        value = password,
+                        onValueChange = onPasswordChange,
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                            imeAction = ImeAction.Done
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onDone = { onSubmitForm() }
+                        ),
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onFocusChanged { onPasswordFocusChange(it.isFocused) }
+                            .testTag("playground_form_password")
+                            .semantics { contentType = ContentType.NewPassword },
+                        textStyle = TextStyle(
+                            fontSize = 13.sp,
+                            fontFamily = FontFamily.SansSerif,
+                            color = TextPrimary
+                        )
+                    )
+                }
+
+                ActionButton(
+                    label = "Submit",
+                    tag = "playground_form_submit_btn",
+                    description = "Submit form",
+                    bg = palette.primary,
+                    fg = Color.White,
+                    border = palette.primary,
+                    onClick = onSubmitForm
+                )
+            }
+        }
+
+        val submitSummary = if (submittedEmail.isNotEmpty()) {
+            "Submitted ($submittedEmail)"
+        } else {
+            "Press Enter or Submit"
+        }
+        CalloutStrip(
+            text = if (isDomEngine) {
+                "$submitSummary · <form> + autocomplete=\"email\" / \"new-password\""
+            } else {
+                "$submitSummary · Canvas backing: autocomplete=\"off\", no <form>, contextmenu blocked"
+            },
+            tag = "playground_form_status",
+            accent = palette.primary
         )
     }
 }
 
 @Composable
 private fun VectorSvgCard(
+    isDomEngine: Boolean,
     clicks: Int,
     palette: AccentPalette
 ) {
     PlaygroundCard(
         tag = "card_svg",
-        eyebrow = "04 · INLINE W3C SVG & GRADIENTS",
+        eyebrow = "06 · INLINE W3C SVG & GRADIENTS",
         title = "Resolution-Independent Vector Path",
         palette = palette
     ) {
         BasicText(
-            text = "Compose DrawScope translates directly into <svg><linearGradient><path> DOM nodes. Zoom browser to 400% (Cmd++) to inspect edge sharpness.",
+            text = if (isDomEngine) {
+                "Compose DrawScope translates directly into <svg><linearGradient><path> DOM nodes. Zoom browser to 400% (Cmd++) to inspect edge sharpness."
+            } else {
+                "Draws the same Compose DrawScope wave into Skia's <canvas> bitmap with zero inspectable <svg> or <path> nodes in DOM."
+            },
             style = bodyTextStyle()
         )
 
@@ -857,231 +1135,11 @@ private fun VectorSvgCard(
         }
 
         CalloutStrip(
-            text = "Reactive wave driven by counter (${clicks % 6 + 1}/6) · rendered inside inline <svg>"
-        )
-    }
-}
-
-@Composable
-private fun AriaActivationCard(
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    switched: Boolean,
-    onSwitchedChange: (Boolean) -> Unit,
-    linkClicks: Int,
-    onLinkActivated: () -> Unit,
-    palette: AccentPalette
-) {
-    val uriHandler = LocalUriHandler.current
-    val switchTrack by animateColorAsState(
-        targetValue = if (switched) palette.primary else Color(0xFFCBD5E1),
-        animationSpec = tween(180),
-        label = "aria_switch_track"
-    )
-    val thumbOffset by animateDpAsState(
-        targetValue = if (switched) 18.dp else 2.dp,
-        animationSpec = tween(180),
-        label = "aria_switch_thumb"
-    )
-
-    PlaygroundCard(
-        tag = "card_aria",
-        eyebrow = "05 · W3C ARIA & SYNC ACTIVATION",
-        title = "Accessible Controls & Live Links",
-        palette = palette
-    ) {
-        BasicText(
-            text = "Compose Semantics project directly to native ARIA roles and states, while clicks run synchronously inside browser events to preserve user activation.",
-            style = bodyTextStyle()
-        )
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(BgSurface)
-                .border(1.dp, BorderSubtle, RoundedCornerShape(10.dp))
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(BgCard)
-                    .border(1.dp, BorderSubtle, RoundedCornerShape(8.dp))
-                    .testTag("playground_aria_checkbox")
-                    .semantics { contentDescription = "Expose native ARIA checkbox semantics" }
-                    .toggleable(
-                        value = checked,
-                        role = Role.Checkbox,
-                        onValueChange = onCheckedChange
-                    )
-                    .padding(horizontal = 12.dp, vertical = 9.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                BasicText(
-                    text = "role=\"checkbox\"",
-                    style = monoStyle(TextPrimary)
-                )
-                Box(
-                    modifier = Modifier
-                        .size(18.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(if (checked) palette.primary else BgCard)
-                        .border(1.5.dp, if (checked) palette.primary else Color(0xFF94A3B8), RoundedCornerShape(4.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (checked) {
-                        BasicText(
-                            text = "✓",
-                            style = TextStyle(
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
-                        )
-                    }
-                }
+            text = if (isDomEngine) {
+                "Reactive wave driven by counter (${clicks % 6 + 1}/6) · rendered inside inline <svg>"
+            } else {
+                "Reactive wave driven by counter (${clicks % 6 + 1}/6) · rasterized inside <canvas> (0 <svg>)"
             }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(BgCard)
-                    .border(1.dp, BorderSubtle, RoundedCornerShape(8.dp))
-                    .testTag("playground_aria_switch")
-                    .semantics { contentDescription = "Toggle native ARIA switch" }
-                    .toggleable(
-                        value = switched,
-                        role = Role.Switch,
-                        onValueChange = onSwitchedChange
-                    )
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                BasicText(
-                    text = "role=\"switch\"",
-                    style = monoStyle(TextPrimary)
-                )
-                Box(
-                    modifier = Modifier
-                        .width(38.dp)
-                        .height(22.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(switchTrack),
-                    contentAlignment = Alignment.CenterStart
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .offset(x = thumbOffset)
-                            .size(18.dp)
-                            .clip(CircleShape)
-                            .background(Color.White)
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                ActionButton(
-                    label = "Open Luta Docs ↗",
-                    tag = "playground_sync_link",
-                    description = "Open Luta documentation in a new tab synchronously",
-                    bg = palette.soft,
-                    fg = palette.primary,
-                    border = palette.ring,
-                    onClick = {
-                        onLinkActivated()
-                        uriHandler.openUri("https://aryapreetam.github.io/luta/")
-                    }
-                )
-                BasicText(
-                    text = if (linkClicks == 0) "noopener,noreferrer" else "Opened ($linkClicks)",
-                    modifier = Modifier.testTag("playground_link_status"),
-                    style = TextStyle(
-                        fontSize = 11.5.sp,
-                        fontFamily = FontFamily.Monospace,
-                        color = TextMuted
-                    )
-                )
-            }
-        }
-
-        CalloutStrip(
-            text = "DOM attrs: checkbox aria-checked=\"$checked\" · switch aria-checked=\"$switched\"",
-            tag = "playground_aria_status",
-            accent = palette.primary
-        )
-    }
-}
-
-@Composable
-private fun WebInteropCard(
-    selectedDate: String,
-    onDateChange: (String) -> Unit,
-    onOpenDialog: () -> Unit,
-    palette: AccentPalette
-) {
-    PlaygroundCard(
-        tag = "card_interop",
-        eyebrow = "06 · NATIVE HTML INTEROP & Z-ORDER",
-        title = "WebElementView Inside Compose",
-        palette = palette
-    ) {
-        BasicText(
-            text = "Mounts a native browser <input type=\"date\"> directly inside its Compose LayoutNode DOM host so rounded clipping and Compose Dialog z-order stay intact.",
-            style = bodyTextStyle()
-        )
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(BgSurface)
-                .border(1.dp, BorderSubtle, RoundedCornerShape(10.dp))
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            NativeDateInputInterop(
-                value = selectedDate,
-                accentHex = palette.hex,
-                onValueChange = onDateChange,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(38.dp)
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                ActionButton(
-                    label = "Open Compose Dialog",
-                    tag = "playground_open_dialog",
-                    description = "Open a Compose Dialog over WebElementView",
-                    bg = palette.primary,
-                    fg = Color.White,
-                    border = palette.primary,
-                    onClick = onOpenDialog
-                )
-                BasicText(
-                    text = selectedDate.ifEmpty { "(none)" },
-                    modifier = Modifier.testTag("playground_date_mirror"),
-                    style = monoStyle(TextSecondary)
-                )
-            }
-        }
-
-        CalloutStrip(
-            text = "Canvas contrast: Skia overlays WebElementView above <canvas>, breaking clips & Dialog stacking."
         )
     }
 }

@@ -1,6 +1,6 @@
 ---
-date: 2026-12-07
-description: Why I built an opt-in native HTML DOM renderer for Compose Multiplatform on Web, how it keeps commonMain and Material 3 untouched with 0 B skiko.wasm, and measured results across 6 apps.
+date: 2026-12-08
+description: Why Luta compiles shared commonMain Compose Multiplatform UI to native HTML DOM with 0 B skiko.wasm, measured payloads across 6 apps (including CMP 1.13.0 Canvas comparison), and native browser behavior in 0.0.3.
 categories:
   - Releases
   - Architecture
@@ -11,6 +11,10 @@ categories:
 Luta is an opt-in native HTML DOM rendering engine for JetBrains Compose Multiplatform on Web (`wasmJs` and `js`). You add one Gradle plugin to compile shared `commonMain` Compose UI directly to real browser DOM elements with `0 B` `skiko.wasm`, while Android, iOS, and Desktop stay untouched.
 
 <!-- more -->
+
+<video autoplay loop muted playsinline controls style="width: 100%; display: block; border: 0; outline: none; margin: 1.25rem 0;">
+  <source src="../../../../../assets/luta-demo-1080p.mp4" type="video/mp4" />
+</video>
 
 I started working on Luta after trying to ship my own web apps with Compose Multiplatform. Standard Compose for Web compiles Skia to WebAssembly and paints the whole screen onto an HTML `<canvas>`. That works well when you need pixel-identical graphics or custom shaders across platforms, but for normal forms, dashboards, and content pages it runs into practical browser limits:
 
@@ -37,7 +41,7 @@ Luta replaces only the `webMain` implementation of three Compose UI modules (`ui
       kotlin("multiplatform") version "2.3.21"
       id("org.jetbrains.compose") version "1.10.1"
       id("org.jetbrains.kotlin.plugin.compose") version "2.3.21"
-      id("io.github.aryapreetam.luta") version "0.0.2"
+      id("io.github.aryapreetam.luta") version "0.0.3"
     }
     ```
 
@@ -46,7 +50,7 @@ Luta replaces only the `webMain` implementation of three Compose UI modules (`ui
     ```kotlin
     // root build.gradle.kts
     plugins {
-      id("io.github.aryapreetam.luta") version "0.0.2" apply false
+      id("io.github.aryapreetam.luta") version "0.0.3" apply false
     }
 
     subprojects {
@@ -80,17 +84,17 @@ To test Luta beyond toy counters, I ran it against five real Compose Multiplatfo
     Generated with [Compose Multiplatform Wizard](https://terrakok.github.io/Compose-Multiplatform-Wizard/) and configured with Luta ([repo](https://github.com/aryapreetam/luta-starter) · [live DOM](https://aryapreetam.github.io/luta-starter/) · [Canvas](https://aryapreetam.github.io/luta-starter/canvas/)). Chrome DevTools inspects the real `<button>`, custom `IndieFlower` `FontFace` text, rotating vector drawable, and decoupled `<div data-luta-shadow-for>` element directly in the Elements panel.
 
     <figure class="luta-figure" markdown="1">
-    ![Chrome DevTools inspecting native HTML button and decoupled shadow element in luta-starter rendered with Luta DOM](../../assets/luta-starter-devtools-dom.jpg)
+    ![Chrome DevTools inspecting native HTML button and decoupled shadow element in luta-starter rendered with Luta DOM](../../assets/luta-starter-devtools-dom.webp)
     <figcaption>Chrome DevTools Elements panel on <code>luta-starter</code> showing computed CSS <code>border-radius</code>, <code>box-shadow</code>, and native HTML controls.</figcaption>
     </figure>
 
 === "Playground (6-Card)"
 
-    A Foundation-only 6-card testbed ([live DOM](https://aryapreetam.github.io/luta/demo/) · [Canvas](https://aryapreetam.github.io/luta/demo-canvas/)) exercising counter clicks, Devanagari / Google Input Tools text input, `Cmd/Ctrl+F` searchable text, vector gradients, W3C ARIA `checkbox` / `switch` roles, native `<input type="date">` interop, and an animated Centered ↔ Wide layout switch.
+    A Foundation-only 6-card testbed ([live DOM](https://aryapreetam.github.io/luta/demo/) · [Canvas 1.10](https://aryapreetam.github.io/luta/demo-canvas/) · [Canvas 1.13](https://aryapreetam.github.io/luta/playground-canvas-latest/)) exercising counter clicks, Devanagari / Google Input Tools text input, selectable text with right-click copy and `Cmd/Ctrl+F`, native `<input type="date">` `WebElementView` stacking, `<form>` with `ContentType` autocomplete tokens triggering Chrome Password Manager, and an inline `<svg>` gradient wave.
 
     <figure class="luta-figure" markdown="1">
-    ![Luta 6-card Playground in wide 3-column layout rendered with native HTML DOM](../../assets/playground-dom-wide.png)
-    <figcaption>Luta 6-card Playground running on <code>Engine.DOM</code> in wide 3-column layout.</figcaption>
+    ![Luta 6-card Playground in wide 3-column layout with Chrome Password Manager anchored to Card 05 NewPassword input](../../assets/playground-dom-wide.webp)
+    <figcaption>Luta 6-card Playground on <code>Engine.DOM</code>: Chrome's native Password Manager popup anchors directly to Card 05's <code>&lt;form&gt;</code> + <code>ContentType.NewPassword</code> input.</figcaption>
     </figure>
 
 === "Material 3 Gallery"
@@ -98,7 +102,7 @@ To test Luta beyond toy counters, I ran it against five real Compose Multiplatfo
     Unmodified [`compose-material-3-gallery`](https://github.com/aryapreetam/compose-material-3-gallery) ([live DOM](https://aryapreetam.github.io/compose-material-3-gallery/) · [Canvas](https://aryapreetam.github.io/compose-material-3-gallery/canvas/)) rendering Material 3 buttons, FABs, filled/outlined text fields, icons, theme pickers, and rounded dropdown menus with decoupled shadows.
 
     <figure class="luta-figure" markdown="1">
-    ![Unmodified Compose Material 3 Gallery rendered to HTML DOM with elevated buttons, icons, and rounded dropdown menu](../../assets/m3-gallery-dom.png)
+    ![Unmodified Compose Material 3 Gallery rendered to HTML DOM with elevated buttons, icons, and rounded dropdown menu](../../assets/m3-gallery-dom.webp)
     <figcaption>Material 3 Gallery compiled from unchanged <code>commonMain</code> source on <code>Engine.DOM</code>.</figcaption>
     </figure>
 
@@ -107,7 +111,7 @@ To test Luta beyond toy counters, I ran it against five real Compose Multiplatfo
     Multi-screen form, overlay, navigation, scroll, and accessibility showcase from [Parikshan](https://github.com/aryapreetam/parikshan) ([live DOM](https://aryapreetam.github.io/parikshan/demo-dom/) · [Canvas](https://aryapreetam.github.io/parikshan/demo/)), running Material 3 outlined text fields, password fields, filter chips, sliders, and navigation drawers on DOM.
 
     <figure class="luta-figure" markdown="1">
-    ![Parikshan Showcase Form and State Playground rendered to HTML DOM](../../assets/parikshan-showcase-dom.png)
+    ![Parikshan Showcase Form and State Playground rendered to HTML DOM](../../assets/parikshan-showcase-dom.webp)
     <figcaption>Parikshan Showcase Form &amp; State Playground running on <code>Engine.DOM</code>.</figcaption>
     </figure>
 
@@ -116,7 +120,7 @@ To test Luta beyond toy counters, I ran it against five real Compose Multiplatfo
     Multi-module [`now-in-cmp`](https://github.com/aryapreetam/now-in-cmp) ([live DOM](https://aryapreetam.github.io/now-in-cmp/) · [Canvas](https://aryapreetam.github.io/now-in-cmp/canvas/)) running with async SQLite Wasm, Coil 3 image decoding, adaptive navigation rail, and topic feeds on native HTML DOM.
 
     <figure class="luta-figure" markdown="1">
-    ![Now in Android CMP feed rendered to HTML DOM with Coil images and topic tags](../../assets/now-in-cmp-dom.png)
+    ![Now in Android CMP feed rendered to HTML DOM with Coil images and topic tags](../../assets/now-in-cmp-dom.webp)
     <figcaption>Now in Android CMP For You feed running on <code>Engine.DOM</code> with SQLite Wasm and Coil 3.</figcaption>
     </figure>
 
@@ -126,7 +130,7 @@ To test Luta beyond toy counters, I ran it against five real Compose Multiplatfo
 
 All measurements below were captured on Compose Multiplatform `1.10.1` and Kotlin `2.3.21` from identical `commonMain` codebases (`Engine.DOM` via `wasmJsViteDistribution` vs. `Engine.CANVAS` via `wasmJsBrowserDistribution -Pluta.engine=CANVAS`, shipped `.wasm` + `.js` compressed with `gzip -c`).
 
-<figure class="luta-figure">
+<figure class="luta-figure luta-figure--chart">
   <svg viewBox="0 0 820 355" role="img" aria-label="Gzipped wasm plus js bundle size comparison between Canvas and Luta DOM across 6 applications">
     <text x="16" y="28" font-size="17" class="luta-chart-title">Shipped .wasm + .js payload across 6 Compose Web apps</text>
     <text x="16" y="47" font-size="12" class="luta-chart-sub">GZIPPED SIZE (MiB) · LOWER IS BETTER · 0 B SKIKO.WASM IN ALL LUTA DOM BUILDS</text>
@@ -198,7 +202,7 @@ All measurements below were captured on Compose Multiplatform `1.10.1` and Kotli
   <figcaption>Gzipped shipped <code>.wasm</code> + <code>.js</code> payloads across 6 Compose Multiplatform applications built from identical <code>commonMain</code> codebases.</figcaption>
 </figure>
 
-<figure class="luta-figure">
+<figure class="luta-figure luta-figure--chart">
   <svg viewBox="0 0 820 260" role="img" aria-label="Interaction to Next Paint and web edit-reload latency comparing Canvas and Luta DOM">
     <!-- Left panel: Interactive INP -->
     <text x="16" y="26" font-size="15.5" class="luta-chart-title">Interactive INP (Lighthouse startTimespan)</text>
@@ -268,7 +272,10 @@ All measurements below were captured on Compose Multiplatform `1.10.1` and Kotli
 | [Material 3 Gallery](https://github.com/aryapreetam/compose-material-3-gallery) | `14.17 MiB` (`4.67 MiB` gz) | **`5.26 MiB`** (`1.44 MiB` gz) | **`69 / 70 / 96 / 90`** (`338 ms` FCP) | [DOM](https://aryapreetam.github.io/compose-material-3-gallery/) · [Canvas](https://aryapreetam.github.io/compose-material-3-gallery/canvas/) |
 | [Now in Android CMP](https://github.com/aryapreetam/now-in-cmp) *(incl. SQLite)* | `16.43 MiB` (`5.52 MiB` gz) | **`7.57 MiB`** (`2.27 MiB` gz) | *Async SQLite worker* (`289 ms` FCP) | [DOM](https://aryapreetam.github.io/now-in-cmp/) · [Canvas](https://aryapreetam.github.io/now-in-cmp/canvas/) |
 
-Full Desktop/Mobile Lighthouse tables, TBT/CLS notes, and reproduction commands live in [Benchmarks](../../reference/benchmarks.md).
+!!! info "`0.0.3` (`Optimization.Safe`) vs. Latest Compose Multiplatform `1.13.0` Canvas"
+    On `0.0.3` (adding Phase 2 CSS Flexbox/Grid, `<form>`/`autocomplete`, and Binaryen `Optimization.Safe`), the updated 6-card Playground ships **`620.1 KiB` gzipped** (`1.93 MiB` raw). Compiled from the same Kotlin sources against upstream **CMP `1.13.0` + Kotlin `2.5.0`** ([live preview](https://aryapreetam.github.io/luta/playground-canvas-latest/)), the Canvas bundle ships **`3,959.8 KiB` (`3.87 MiB`) gzipped** (`10.32 MiB` raw, including `7.07 MiB` raw / `2.89 MiB` gz `skiko.wasm`) — `0.26%` below CMP `1.10.1` Canvas and **`6.39×`** larger than `Engine.DOM` (`-84.3%`).
+
+Full Desktop/Mobile Lighthouse tables, TBT/CLS notes, and `0.0.3` multi-app payload metrics live in [Benchmarks](../../reference/benchmarks.md).
 
 ---
 
@@ -290,50 +297,34 @@ flowchart LR
 
 ---
 
-## Browser Quirks and Fixes Along the Way
+## Native Browser Behavior in Practice
 
-Running real Material 3 apps in Chrome surfaced several concrete browser behaviors that shaped the engine.
+Rendering directly to HTML nodes changes concrete browser behaviors compared to painting pixels onto a `<canvas>`:
 
-### Text inputs and Google Input Tools
+<div class="luta-figure-grid" markdown="1">
+  <figure class="luta-figure" markdown="1">
+  ![Engine.CANVAS WebElementView <input type="date"> punching above Compose Dialog and modal scrim, with tofu Devanagari glyphs](../../assets/playground-dialog-interop-canvas.webp)
+  <figcaption><code>Engine.CANVAS</code> (<code>CMP 1.10.1</code>): <code>WebElementView</code> floats above <code>&lt;canvas&gt;</code>, so the native <code>&lt;input type="date"&gt;</code> punches through the Compose <code>Dialog</code> and scrim (and offline Skia lacks Devanagari glyph fallback).</figcaption>
+  </figure>
 
-An offscreen hidden `<textarea>` breaks browser extensions like Google Input Tools, which anchor their candidate popup to the focused element and mutate `.value` directly without firing a standard `input` event. It also breaks mouse drag-selection inside the field.
+  <figure class="luta-figure" markdown="1">
+  ![Engine.DOM Compose Dialog stacking cleanly above native HTML <input type="date"> inside WebElementView](../../assets/playground-dialog-interop-dom.webp)
+  <figcaption><code>Engine.DOM</code>: <code>WebElementView</code> mounts inside its <code>LayoutNode</code> DOM host, so normal HTML z-order keeps the Compose <code>Dialog</code> and scrim above <code>&lt;input type="date"&gt;</code> and renders system Devanagari fonts.</figcaption>
+  </figure>
+</div>
 
-`DomTextInputService` now mounts a visible foreground `<input>` or `<textarea>` (`spellcheck="false"`) inside the active `innerTextField` host while leaving Material 3's outer `decorationBox` elements (labels, borders, icons, supporting text) untouched. A native prototype `.value` property observer picks up direct JS extension writes, `copy`/`cut`/`paste` propagation stops before reaching Compose's root clipboard listener so `Cmd/Ctrl+A/C/X/V/Z` behave natively, and a short pre-edit snapshot guard prevents stale `onGloballyPositioned` callbacks from reordering characters during floating-label animations.
-
-### Native HTML controls under Compose dialogs
-
-Because `WebElementView` mounts real `HTMLElement` nodes inside their Compose `LayoutNode` DOM host instead of floating above a `<canvas>`, normal DOM stacking order works out of the box. A Compose `Dialog` renders above a native HTML `<input type="date">` without punch-through issues:
-
-<figure class="luta-figure" markdown="1">
-![Compose Dialog stacking cleanly over a native HTML date input inside Luta DOM](../../assets/playground-dialog-interop.png)
-<figcaption>A Compose <code>Dialog</code> stacking above a native <code>&lt;input type="date"&gt;</code> embedded via <code>WebElementView</code>.</figcaption>
-</figure>
-
-### Catching a 2 FPS layout transition
-
-When I added the Centered ↔ Wide grid switch to the Playground, clicking it felt like the tab was freezing (`250 ms` frames, `2,442` DOM element creations during one toggle). Profiling turned up two causes in `core/`: `GraphicsLayer` property updates were cascading full-subtree redraws across children on every animation frame, and `DomCanvas` was eagerly creating empty `<svg><defs><clipPath>` wrappers on every clipped node even when nothing vector was drawn inside.
-
-Separating self-only redraws from subtree redraws, translating decoupled shadow siblings directly via `translate3d`, and lazily creating SVG clip/transform groups only when a vector primitive actually draws brought the transition down to `33.3 ms` max frame time (`0` forced text-probe reflows on cached toggles) and `0` empty `<svg>` elements across Material 3 Gallery.
-
-### Text measurement, clipped shadows, and `remember` across `hotRunJs`
-
-Three smaller browser details also mattered in practice:
-
-- Measuring text with `CanvasRenderingContext2D.measureText()` drifted against rendered HTML `<span>` widths on custom webfonts and Devanagari conjuncts. `DomTextMeasurer` now measures through a single cached offscreen DOM probe (`div[data-luta-text-probe]`, 4,096-entry cache) using the exact CSS font stack and `FontFace` registrations painted onto the page. Fixing `Shadow.None` in `Paragraph.web.kt` also cleared up a subtle weight shift between unfocused and focused text.
-- Because CSS `overflow: clip` and `clip-path` slice `box-shadow` on the same element, elevation renders on decoupled sibling `<div data-luta-shadow-for>` nodes, while `DomCanvas` maps solid fills and blurs to CSS and arbitrary paths, gradients, and `<feColorMatrix>` filters to inline `<svg>`.
-- During `hotRunJs` module swaps, `DomComposeOwner.updateContent` updates a `staticCompositionLocalOf` generation token alongside the root content lambda. That propagates `providersInvalid = true` through the tree without clearing the `SlotTable`, keeping both plain `remember` and `rememberSaveable` alive across edits (`4.88–6.89 s` warm edits on `luta-starter`, `0` browser reloads). If a structural edit shifts slots and throws during recomposition, it falls back automatically to a `SaveableStateRegistry` remount (still `0` reloads).
+- **Foreground `<form>` inputs & browser extensions:** Focused single-line text fields mount visible `<input>` controls inside `<form data-luta-form="true">` with 36 `ContentType` `autocomplete` tokens — enabling Google Password Manager (visible in Playground Card 05), browser autofill, Google Input Tools, drag-selection, and native right-click Paste/Spellcheck instead of Canvas's offscreen `autocomplete="off"` backing node.
+- **CSS Flexbox/Grid, decoupled shadows, and `<svg>` vectors:** `DomLayoutClassifier` maps Compose `Row`/`Column`/`Box` geometry to native CSS `flex` / `grid`, elevation shadows render on sibling `<div data-luta-shadow-for>` nodes so `overflow: clip` / `clip-path` never clips shadows, and paths/gradients translate to inline `<svg>` (`<= 33.3 ms` frame time on layout transitions).
+- **In-place HMR (`hotRunJs`):** Code edits swap Kotlin/JS ES modules via an internal `staticCompositionLocalOf` generation token (`4.88–6.89 s` warm edits on `luta-starter`, `0` browser reloads), preserving `remember` + `rememberSaveable` state with automatic `SaveableStateRegistry` fallback on structural edits.
 
 ---
 
 ## Current State and Honest Expectations
 
-Luta `0.0.2` targets Compose Multiplatform `1.10.1` and Kotlin `2.3.21`.
+Luta `0.0.3` targets Compose Multiplatform `1.10.1` and Kotlin `2.3.21`. While `luta-starter`, Material 3 Gallery, Parikshan Showcase, Now in Android CMP, and production multi-module apps run with `0 B` `skiko.wasm` and `0` `IrLinkageError`s, several gaps remain (see [Known Limitations](../../reference/known-limitations.md) and [Roadmap](../../roadmap.md)):
 
-I want to be clear about what this is right now: Luta is an early attempt to solve a problem I ran into on my own web projects, not a production-ready replacement yet. A lot still needs improvement:
+- **Tracked `0.0.4` / `0.1.0` work:** Right-to-left layout (`LayoutDirection.Rtl`), dynamic `WindowInsets` / `imePadding`, browser history `popstate` integration, custom `Tab` / `Shift+Tab` focus traversal, multi-browser WebKit/Firefox E2E CI, and rebasing onto Compose Multiplatform `1.13.0` + Kotlin `2.5.0`.
+- **When to keep `-Pluta.engine=CANVAS`:** Custom SkSL/AGSL `RuntimeShader`s, `ImageShader` tiling, games, and pixel-identical cross-browser canvas art still belong on Skia Canvas — toggle per build without altering `.kt` code.
+- **Cold-load SSR:** Initial loads still fetch and instantiate the Kotlin/Wasm binary; server-rendered HTML and progressive hydration are planned for Phase 3.
 
-- Layout still uses Compose `NodeCoordinator` coordinates (`translate3d`) rather than native CSS Flexbox, so significantly longer browser-translated strings can clip fixed widths until Phase 2 maps `Row`/`Column`/`Box` to Flexbox.
-- Automated Playwright input coverage in `0.0.2` focuses on single-line `BasicTextField`, Material 3 `TextField`, and `OutlinedTextField`; dedicated suites for multiline `<textarea>`, `type="password"`, `readOnly`, and dialog-hosted inputs are scheduled for `0.0.3`.
-- Custom SkSL/AGSL `RuntimeShader` programs, `ImageShader` tiling, and heavy 2D/3D immediate-mode canvas rendering belong on `Engine.CANVAS`.
-- Initial page loads still fetch and instantiate the Kotlin/Wasm app binary; server-side HTML rendering and progressive hydration are future work (Phase 3).
-
-Even with those gaps, seeing real multi-module apps like Material 3 Gallery, Parikshan Showcase, and Now in Android CMP run on native HTML DOM with much smaller payloads makes me hopeful about this direction. I plan to keep working on it because I actively use it in my own projects. If you're building Compose Multiplatform web apps, try [`luta-starter`](https://github.com/aryapreetam/luta-starter) or the [live Playground](https://aryapreetam.github.io/luta/demo/), and open an issue on [GitHub](https://github.com/aryapreetam/luta/issues) with what works, what breaks, or which Kotlin/CMP versions you need next.
+If you are building Compose Multiplatform web apps, try [Quickstart](../../getting-started/quickstart.md) or the [live Playground](https://aryapreetam.github.io/luta/demo/), and report issues or version requests on [GitHub](https://github.com/aryapreetam/luta/issues).

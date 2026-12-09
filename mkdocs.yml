@@ -78,12 +78,14 @@ nav:
       - Architecture: reference/architecture.md
       - Benchmarks: reference/benchmarks.md
       - Known Limitations: reference/known-limitations.md
+      - Security & CSP: reference/security-csp.md
       - Roadmap: roadmap.md
   - Blog:
       - blog/index.md
   - Live Apps:
       - Playground (DOM): https://aryapreetam.github.io/luta/demo/
-      - Playground (Canvas): https://aryapreetam.github.io/luta/demo-canvas/
+      - Playground (Canvas 1.10.1): https://aryapreetam.github.io/luta/demo-canvas/
+      - Playground (Canvas 1.13.0 / Kotlin 2.5): https://aryapreetam.github.io/luta/playground-canvas-latest/
       - Luta Starter Template (DOM): https://aryapreetam.github.io/luta-starter/
       - Luta Starter Template (Canvas): https://aryapreetam.github.io/luta-starter/canvas/
       - Material 3 Gallery (DOM): https://aryapreetam.github.io/compose-material-3-gallery/

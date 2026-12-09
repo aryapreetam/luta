@@ -4,8 +4,10 @@ import org.gradle.api.Action
 import org.gradle.api.GradleException
 import org.gradle.api.Plugin
 import org.gradle.api.Project
+import org.gradle.api.artifacts.ProjectDependency
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Nested
+import org.gradle.api.tasks.TaskProvider
 
 /**
  * Web rendering engine target configured by [LutaExtension.engine].
@@ -50,6 +52,9 @@ abstract class LutaDevServerExtension {
 abstract class LutaExtension {
     /** Rendering engine for web targets. Defaults to [Engine.DOM]. */
     abstract val engine: Property<Engine>
+
+    /** Production WebAssembly optimization policy. Defaults to [Optimization.Safe]. */
+    abstract val optimization: Property<Optimization>
 
     /** Development server and hot-reload settings. Only applicable when [engine] is [Engine.DOM]. */
     @get:Nested
@@ -110,6 +115,33 @@ class LutaPlugin : Plugin<Project> {
             return name.contains("skiko", ignoreCase = true) && name.contains("wasm", ignoreCase = true)
         }
 
+        internal fun collectTransitiveProjectSourceDirs(project: Project): List<String> {
+            val visited = LinkedHashSet<String>()
+            val discovered = ArrayList<Project>()
+            val queue = ArrayDeque<Project>()
+            visited.add(project.path)
+            queue.add(project)
+            while (queue.isNotEmpty()) {
+                val current = queue.removeFirst()
+                val childDeps = current.configurations.toList()
+                    .flatMap { cfg -> cfg.dependencies.withType(ProjectDependency::class.java).toList() }
+                    .mapNotNull { dep ->
+                        current.findProject(dep.path) ?: project.rootProject.findProject(dep.path)
+                    }
+                    .sortedBy { it.path }
+                for (depProject in childDeps) {
+                    if (visited.add(depProject.path)) {
+                        discovered.add(depProject)
+                        queue.add(depProject)
+                    }
+                }
+            }
+            val ordered = listOf(project) + discovered.sortedBy { it.path }
+            return ordered
+                .map { it.layout.projectDirectory.dir("src").asFile.absolutePath }
+                .distinct()
+        }
+
         internal fun resolveEngineOverride(project: Project): Engine? {
             val raw = project.providers.gradleProperty("luta.engine").orNull
                 ?: project.findProperty("luta.engine")?.toString()
@@ -122,10 +154,24 @@ class LutaPlugin : Plugin<Project> {
                 )
             }
         }
+
+        internal fun resolveOptimizationOverride(project: Project): Optimization? {
+            val raw = project.providers.gradleProperty("luta.optimization").orNull
+                ?: project.findProperty("luta.optimization")?.toString()
+            val value = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+            return when (value.uppercase()) {
+                "SAFE" -> Optimization.Safe
+                "AGGRESSIVE" -> Optimization.Aggressive
+                else -> throw GradleException(
+                    "Invalid -Pluta.optimization='$value'. Expected Safe or Aggressive."
+                )
+            }
+        }
     }
 
     override fun apply(project: Project) {
         val engineOverride = resolveEngineOverride(project)
+        val optimizationOverride = resolveOptimizationOverride(project)
         val extension = project.extensions.create("luta", LutaExtension::class.java).apply {
             engine.convention(engineOverride ?: Engine.DOM)
         }
@@ -170,6 +216,20 @@ class LutaPlugin : Plugin<Project> {
                 }
             }
 
+            val coreGroup = project.findProperty("luta.coreGroup")?.toString()?.takeIf { it.isNotBlank() }
+                ?: LutaBuildVersion.GROUP
+            val coreVersion = project.findProperty("luta.coreVersion")?.toString()?.takeIf { it.isNotBlank() }
+                ?: LutaPlugin::class.java.`package`.implementationVersion?.takeIf { it.isNotBlank() }
+                ?: LutaBuildVersion.VERSION
+            val cacheStamp = if (activeEngine == Engine.DOM) {
+                "${activeEngine.name}|$coreGroup|$coreVersion"
+            } else {
+                activeEngine.name
+            }
+            if (hasKmpPlugin) {
+                KmpTargetWiring.configureJsIrCacheGuard(project, activeEngine.name, cacheStamp)
+            }
+
             val hasExplicitDevServerConfig = extension.devServerConfigured ||
                 extension.devServer.reloadMode.isPresent ||
                 extension.devServer.port.isPresent ||
@@ -185,21 +245,26 @@ class LutaPlugin : Plugin<Project> {
                         """.trimMargin()
                     )
                 }
+                if (extension.optimization.isPresent && engineOverride == null) {
+                    throw GradleException(
+                        """
+                        |FAILURE: luta.optimization cannot be configured when engine = Engine.CANVAS.
+                        |Reason: Luta Binaryen optimization policies only apply to Engine.DOM.
+                        |Fix: Remove luta.optimization or set engine.set(Engine.DOM).
+                        """.trimMargin()
+                    )
+                }
                 return@afterEvaluate
             }
 
-            // Apply devServer conventions only for Engine.DOM
+            // Apply devServer and optimization conventions only for Engine.DOM
             extension.devServer.reloadMode.convention(ReloadMode.HMR)
             extension.devServer.port.convention(DEFAULT_PORT)
             extension.devServer.viteVersion.convention(DEFAULT_VITE_VERSION)
+            extension.optimization.convention(optimizationOverride ?: Optimization.Safe)
 
             val activeReloadMode = extension.devServer.reloadMode.get()
-
-            val coreGroup = project.findProperty("luta.coreGroup")?.toString()?.takeIf { it.isNotBlank() }
-                ?: LutaBuildVersion.GROUP
-            val coreVersion = project.findProperty("luta.coreVersion")?.toString()?.takeIf { it.isNotBlank() }
-                ?: LutaPlugin::class.java.`package`.implementationVersion?.takeIf { it.isNotBlank() }
-                ?: LutaBuildVersion.VERSION
+            val activeOptimization = optimizationOverride ?: extension.optimization.get()
             val isSnapshotCore = coreVersion.endsWith("-SNAPSHOT")
             val projectLogger = project.logger
             var warnedComposeMismatch = false
@@ -260,6 +325,11 @@ class LutaPlugin : Plugin<Project> {
                 KmpTargetWiring.enableDevIrBuildCache(project)
             }
 
+            // 3b. Configure Binaryen optimization policy (Optimization.Safe by default)
+            if (hasKmpPlugin) {
+                KmpTargetWiring.configureBinaryenOptimization(project, activeOptimization)
+            }
+
             val compileDevJs = project.tasks.findByName("compileDevelopmentExecutableKotlinJs")
             val compileDevWasm = project.tasks.findByName("compileDevelopmentExecutableKotlinWasmJs")
             val compileProdWasm = project.tasks.findByName("compileProductionExecutableKotlinWasmJs")
@@ -269,11 +339,15 @@ class LutaPlugin : Plugin<Project> {
             val kotlinWasmNpmInstall = project.rootProject.tasks.matching { it.name == "kotlinWasmNpmInstall" }
             val moduleName = project.name
 
+            val initialWatchedDirs = collectTransitiveProjectSourceDirs(project)
+            var hotRunJsProvider: TaskProvider<HotRunJsTask>? = null
+            var hotRunWasmProvider: TaskProvider<HotRunWasmTask>? = null
+
             // 4. Register hotRunJs
             if (activeReloadMode == ReloadMode.DISABLED) {
                 registerDisabledHotRunTask(project, "hotRunJs")
             } else if (compileDevJs != null) {
-                project.tasks.register("hotRunJs", HotRunJsTask::class.java) {
+                hotRunJsProvider = project.tasks.register("hotRunJs", HotRunJsTask::class.java) {
                     description = "Runs the unbundled Kotlin/JS application via Vite dev server with hot reload"
                     group = "luta"
                     dependsOn(compileDevJs, jsProcessResources, kotlinNpmInstall)
@@ -309,6 +383,7 @@ class LutaPlugin : Plugin<Project> {
                         else "${project.path}:compileDevelopmentExecutableKotlinJs"
                     )
                     userViteConfigFile.convention(project.layout.projectDirectory.file("vite.config.mjs"))
+                    watchedSourceDirs.convention(initialWatchedDirs)
                     port.convention(extension.devServer.port)
                     viteVersion.convention(extension.devServer.viteVersion)
                 }
@@ -332,7 +407,7 @@ class LutaPlugin : Plugin<Project> {
             if (activeReloadMode == ReloadMode.DISABLED) {
                 registerDisabledHotRunTask(project, "hotRunWasm")
             } else if (compileDevWasm != null) {
-                project.tasks.register("hotRunWasm", HotRunWasmTask::class.java) {
+                hotRunWasmProvider = project.tasks.register("hotRunWasm", HotRunWasmTask::class.java) {
                     description = "Runs the unbundled Kotlin/Wasm application via Vite dev server"
                     group = "luta"
                     dependsOn(compileDevWasm, wasmJsProcessResources, kotlinWasmNpmInstall)
@@ -368,6 +443,7 @@ class LutaPlugin : Plugin<Project> {
                         else "${project.path}:compileDevelopmentExecutableKotlinWasmJs"
                     )
                     userViteConfigFile.convention(project.layout.projectDirectory.file("vite.config.mjs"))
+                    watchedSourceDirs.convention(initialWatchedDirs)
                     port.convention(extension.devServer.port)
                     viteVersion.convention(extension.devServer.viteVersion)
                 }
@@ -384,6 +460,14 @@ class LutaPlugin : Plugin<Project> {
                             """.trimMargin()
                         )
                     }
+                }
+            }
+
+            if (hotRunJsProvider != null || hotRunWasmProvider != null) {
+                project.gradle.projectsEvaluated {
+                    val allDirs = collectTransitiveProjectSourceDirs(project)
+                    hotRunJsProvider?.configure { watchedSourceDirs.convention(allDirs) }
+                    hotRunWasmProvider?.configure { watchedSourceDirs.convention(allDirs) }
                 }
             }
 
@@ -424,14 +508,64 @@ class LutaPlugin : Plugin<Project> {
                 }
             }
 
-            // 6. Register wasmJsViteDistribution (production bundling via Vite 8 + Rolldown)
+            // 6. Register validateWasmBinary & wasmJsViteDistribution (production bundling via Vite 8 + Rolldown)
             if (compileProdWasm != null) {
                 val prodSyncWasm = project.tasks.findByName("wasmJsProductionExecutableCompileSync")
                 val prodOptWasm = project.tasks.findByName("compileProductionExecutableKotlinWasmJsOptimize")
+                val wasmNodeSetupTasks = if (hasKmpPlugin) KmpTargetWiring.wasmNodeJsSetupTasks(project) else emptyList<Any>()
+                val wasmNodeExecutable = if (hasKmpPlugin) KmpTargetWiring.wasmNodeJsExecutable(project) else null
+
+                val validateWasmBinaryProvider = project.tasks.register("validateWasmBinary", ValidateWasmBinaryTask::class.java) {
+                    description = "Validates production WebAssembly bytecode, import/export closure, and zero-Skiko invariant"
+                    group = "verification"
+                    dependsOn(prodSyncWasm ?: prodOptWasm ?: compileProdWasm)
+                    wasmNodeSetupTasks.forEach { dependsOn(it) }
+
+                    projectName.convention(moduleName)
+                    optimizationMode.convention(activeOptimization)
+                    if (prodSyncWasm != null) {
+                        wasmDirectory.convention(
+                            project.layout.buildDirectory.dir("compileSync/wasmJs/main/productionExecutable/optimized")
+                        )
+                    } else if (prodOptWasm != null) {
+                        val optOutDir = if (hasKmpPlugin) KmpTargetWiring.binaryenOutputDir(prodOptWasm) else null
+                        if (optOutDir != null) {
+                            wasmDirectory.convention(optOutDir)
+                        } else {
+                            wasmDirectory.convention(
+                                project.layout.buildDirectory.dir("compileSync/wasmJs/main/productionExecutable/optimized")
+                            )
+                        }
+                    } else {
+                        val linkDir = if (hasKmpPlugin) KmpTargetWiring.irLinkDestinationDir(compileProdWasm) else null
+                        if (linkDir != null) {
+                            wasmDirectory.convention(linkDir)
+                        } else {
+                            wasmDirectory.convention(
+                                project.layout.buildDirectory.dir("compileSync/wasmJs/main/productionExecutable/kotlin")
+                            )
+                        }
+                    }
+                    if (wasmNodeExecutable != null) {
+                        nodeExecutable.convention(wasmNodeExecutable)
+                    }
+                    workingDirectory.convention(
+                        project.layout.buildDirectory.dir("luta/wasm-validate")
+                    )
+                    reportFile.convention(
+                        project.layout.buildDirectory.file("reports/luta/wasm-validation.json")
+                    )
+                }
+
                 project.tasks.register("wasmJsViteDistribution", WasmJsViteDistributionTask::class.java) {
                     description = "Bundles the production Kotlin/Wasm application via Vite 8 + Rolldown"
                     group = "luta"
-                    dependsOn(prodSyncWasm ?: prodOptWasm ?: compileProdWasm, wasmJsProcessResources, kotlinWasmNpmInstall)
+                    dependsOn(
+                        prodSyncWasm ?: prodOptWasm ?: compileProdWasm,
+                        wasmJsProcessResources,
+                        kotlinWasmNpmInstall,
+                        validateWasmBinaryProvider
+                    )
 
                     projectName.convention(moduleName)
                     entryModuleName.convention(moduleName)
@@ -467,6 +601,115 @@ class LutaPlugin : Plugin<Project> {
                     projectRootDir.convention(project.layout.projectDirectory)
                     rootDir.convention(project.rootProject.layout.projectDirectory)
                     viteVersion.convention(extension.devServer.viteVersion)
+                }
+
+                project.tasks.matching { it.name == "wasmJsBrowserDistribution" }.configureEach {
+                    dependsOn(validateWasmBinaryProvider)
+                }
+            } else {
+                project.tasks.register("validateWasmBinary") {
+                    description = "Validates production WebAssembly bytecode, import/export closure, and zero-Skiko invariant"
+                    group = "verification"
+                    doLast {
+                        throw GradleException(
+                            """
+                            |FAILURE: Cannot execute task :validateWasmBinary.
+                            |Reason: Kotlin target 'wasmJs' with binaries.executable() is required for WebAssembly binary validation.
+                            |Fix: Add 'wasmJs { browser(); binaries.executable() }' to build.gradle.kts.
+                            """.trimMargin()
+                        )
+                    }
+                }
+            }
+
+            // 7. Register verifyWebParity (JS vs Wasm DOM/rect/style/pixel parity gate)
+            if (compileDevJs != null && compileDevWasm != null) {
+                val playwrightVersionOverride = project.providers.gradleProperty("luta.parity.playwrightVersion").orNull
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                val jsResDir = resolveWebResourcesDir(project, "jsMain", "webMain", "wasmJsMain")
+                val wasmResDir = resolveWebResourcesDir(project, "wasmJsMain", "webMain")
+                project.tasks.register("verifyWebParity", VerifyWebParityTask::class.java) {
+                    description = "Verifies JS vs Wasm DOM structure, geometry, computed style, and pixel parity in headless Chromium"
+                    group = "verification"
+                    dependsOn(
+                        compileDevJs,
+                        compileDevWasm,
+                        jsProcessResources,
+                        wasmJsProcessResources,
+                        kotlinNpmInstall,
+                        kotlinWasmNpmInstall
+                    )
+
+                    projectName.convention(moduleName)
+                    val jsDestDir = if (hasKmpPlugin) KmpTargetWiring.irLinkDestinationDir(compileDevJs) else null
+                    if (jsDestDir != null) {
+                        jsOutputDirectory.convention(jsDestDir)
+                        entryModuleName.convention(moduleName)
+                    } else {
+                        jsOutputDirectory.convention(
+                            project.layout.buildDirectory.dir("compileSync/js/main/developmentExecutable/kotlin")
+                        )
+                    }
+
+                    val wasmDestDir = if (hasKmpPlugin) KmpTargetWiring.irLinkDestinationDir(compileDevWasm) else null
+                    if (wasmDestDir != null) {
+                        wasmOutputDirectory.convention(wasmDestDir)
+                        entryModuleName.convention(moduleName)
+                    } else {
+                        wasmOutputDirectory.convention(
+                            project.layout.buildDirectory.dir("compileSync/wasmJs/main/developmentExecutable/kotlin")
+                        )
+                    }
+
+                    jsResourcesDirectory.convention(jsResDir)
+                    wasmResourcesDirectory.convention(wasmResDir)
+                    jsProcessedResourcesDirectory.convention(
+                        project.layout.buildDirectory.dir("processedResources/js/main")
+                    )
+                    wasmProcessedResourcesDirectory.convention(
+                        project.layout.buildDirectory.dir("processedResources/wasmJs/main")
+                    )
+                    jsProcessedResourcesInputs.from(jsProcessResources)
+                    wasmProcessedResourcesInputs.from(wasmJsProcessResources)
+                    webResourceInputs.from(jsResDir.asFileTree, wasmResDir.asFileTree)
+                    jsNodeModulesDirectory.convention(
+                        project.rootProject.layout.buildDirectory.dir("js/node_modules")
+                    )
+                    wasmNodeModulesDirectory.convention(
+                        project.rootProject.layout.buildDirectory.dir("wasm/node_modules")
+                    )
+                    projectRootDir.convention(project.layout.projectDirectory)
+                    rootDir.convention(project.rootProject.layout.projectDirectory)
+                    workingDirectory.convention(
+                        project.layout.buildDirectory.dir("luta/parity")
+                    )
+                    reportDirectory.convention(
+                        project.layout.buildDirectory.dir("reports/luta/web-parity")
+                    )
+                    viewportWidth.convention(1280)
+                    viewportHeight.convention(800)
+                    deviceScaleFactor.convention(1.0)
+                    rectTolerancePx.convention(0.1)
+                    maxPixelDiffPercent.convention(0.0)
+                    timeoutMs.convention(30000)
+                    playwrightVersion.convention(
+                        playwrightVersionOverride ?: VerifyWebParityTask.DEFAULT_PLAYWRIGHT_VERSION
+                    )
+                }
+            } else {
+                project.tasks.register("verifyWebParity") {
+                    description = "Verifies JS vs Wasm DOM structure, geometry, computed style, and pixel parity in headless Chromium"
+                    group = "verification"
+                    doLast {
+                        throw GradleException(
+                            """
+                            |FAILURE: Cannot execute task :verifyWebParity.
+                            |Reason: Both Kotlin 'js' and 'wasmJs' browser executable targets are required for dual-target web parity verification.
+                            |Fix: Configure both 'js { browser(); binaries.executable() }' and 'wasmJs { browser(); binaries.executable() }' in build.gradle.kts.
+                            """.trimMargin()
+                        )
+                    }
                 }
             }
         }

@@ -7,6 +7,8 @@ import org.jetbrains.kotlin.gradle.dsl.KotlinMultiplatformExtension
 import org.jetbrains.kotlin.gradle.plugin.KotlinPlatformType
 import org.jetbrains.kotlin.gradle.targets.js.dsl.KotlinJsTargetDsl
 import org.jetbrains.kotlin.gradle.targets.js.ir.KotlinJsIrLink
+import org.jetbrains.kotlin.gradle.targets.wasm.binaryen.BinaryenExec
+import org.jetbrains.kotlin.gradle.targets.wasm.nodejs.WasmNodeJsEnvSpec
 
 /**
  * Isolates Kotlin Gradle Plugin (`compileOnly`) class references so applying [LutaPlugin]
@@ -53,7 +55,74 @@ internal object KmpTargetWiring {
         }
     }
 
+    fun configureJsIrCacheGuard(project: Project, engineName: String, cacheStamp: String) {
+        val stampRoot = project.layout.buildDirectory.dir("luta/ir-cache-stamp")
+        project.tasks.withType(KotlinJsIrLink::class.java).configureEach {
+            val taskName = name
+            val stampFileProvider = stampRoot.map { it.file("$taskName.txt") }
+            inputs.property("lutaEngine", engineName)
+            inputs.property("lutaCacheStamp", cacheStamp)
+            doFirst {
+                val stampFile = stampFileProvider.get().asFile
+                val previous = if (stampFile.isFile) stampFile.readText().trim() else null
+                if (previous != cacheStamp) {
+                    val cacheDir = runCatching { rootCacheDirectory.orNull?.asFile }.getOrNull()
+                    if (cacheDir != null && cacheDir.exists()) {
+                        cacheDir.deleteRecursively()
+                    }
+                    stampFile.parentFile.mkdirs()
+                    stampFile.writeText(cacheStamp)
+                }
+            }
+        }
+    }
+
+    private val UNSAFE_BINARYEN_FLAGS = setOf(
+        "--fast-math",
+        "-ffm",
+        "--traps-never-happen",
+        "-tnh"
+    )
+
+    fun configureBinaryenOptimization(project: Project, optimization: Optimization) {
+        project.tasks.withType(BinaryenExec::class.java).configureEach {
+            when (optimization) {
+                Optimization.Safe -> {
+                    binaryenArgs.removeAll(UNSAFE_BINARYEN_FLAGS)
+                }
+                Optimization.Aggressive -> {
+                    if (!binaryenArgs.contains("--strip-producers")) {
+                        binaryenArgs.add("--strip-producers")
+                    }
+                    if (!binaryenArgs.contains("--converge")) {
+                        binaryenArgs.add("--converge")
+                    }
+                }
+            }
+        }
+    }
+
     fun irLinkDestinationDir(task: Any?): Provider<Directory>? {
         return (task as? KotlinJsIrLink)?.destinationDirectory
+    }
+
+    fun binaryenOutputDir(task: Any?): Provider<Directory>? {
+        return (task as? BinaryenExec)?.outputDirectory
+    }
+
+    fun wasmNodeJsExecutable(project: Project): Provider<String>? {
+        val spec = project.extensions.findByType(WasmNodeJsEnvSpec::class.java)
+            ?: project.rootProject.extensions.findByType(WasmNodeJsEnvSpec::class.java)
+        return spec?.executable
+    }
+
+    fun wasmNodeJsSetupTasks(project: Project): List<Any> {
+        val rootTasks = project.rootProject.tasks.matching {
+            it.name == "wasmNodeJsSetup" || it.name == "kotlinWasmNodeJsSetup"
+        }
+        val localTasks = project.tasks.matching {
+            it.name == "wasmNodeJsSetup" || it.name == "kotlinWasmNodeJsSetup"
+        }
+        return listOf(rootTasks, localTasks)
     }
 }

@@ -1,6 +1,6 @@
 # Benchmarks & Core Web Vitals
 
-All measurements below were captured on Compose Multiplatform `1.10.1` and Kotlin `2.3.21` against Luta `0.0.2`.
+All full Lighthouse + Vite measurements in Sections 1–5 were captured on Compose Multiplatform `1.10.1` and Kotlin `2.3.21` against Luta `0.0.2` (with upstream Kotlin/Wasm Binaryen flags). Section 6 records `0.0.3` payload sizes under the new `Optimization.Safe` default (which strips `--fast-math` and `--traps-never-happen`) alongside Phase 2 CSS Flexbox/Grid and `<form>`/`autocomplete`.
 
 **Scope note:** Payload totals measure shipped **`.wasm` + `.js`** executables (including SQLite Wasm/JS workers where used by *Now in Android CMP*), excluding `.js.map` source maps and shared `composeResources/` assets whose sizes do not depend on `Engine.DOM` vs. `Engine.CANVAS`. Webpack columns use `wasmJsBrowserDistribution`; Vite columns use `wasmJsViteDistribution` (see [Webpack vs. Vite guide](../configuration/gradle-plugin.md#wasmjsbrowserdistribution-vs-wasmjsvitedistribution-and-jsmap)).
 
@@ -114,7 +114,23 @@ Measured on [`luta-starter`](https://github.com/aryapreetam/luta-starter) (multi
 
 ---
 
-## 6. Reproducing Locally
+## 6. `0.0.3` `Optimization.Safe` & CMP `1.13.0` Canvas Measurements
+
+In `0.0.3`, `luta.optimization` defaults to `Optimization.Safe` (stripping `--fast-math` and `--traps-never-happen` from Binaryen) while adding Phase 2 CSS Flexbox/Grid layout synthesis and `<form>`/`autocomplete` DOM support. Measured `0.0.3` production outputs (`0 B` `skiko.wasm`, `0` `<canvas>`, `validateWasmBinary` `PASS`):
+
+| Application | Task / Engine | `.wasm` Raw / Gzip | Shipped `.wasm` + `.js` (`gzip -c`) | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| Starter *(Hello World floor)* | `wasmJsViteDistribution` (`DOM`, `Safe`) | `958.3 KiB` / `321.7 KiB` | `982.2 KiB` raw / **`328.6 KiB`** gz | `+14.7 KiB` gz vs. `0.0.2` (`313.9 KiB` gz); `180` imports (`v8-full-instance`) |
+| Playground *(6-Card Foundation)* | `wasmJsViteDistribution` (`DOM`, `Safe`) | `1,949.2 KiB` / `612.7 KiB` | `1.93 MiB` (`1,976.4 KiB`) raw / **`620.1 KiB`** gz | **`-84.3%`** vs. CMP `1.13` Canvas (`6.39x` smaller); `252` imports (`v8-full-instance`) |
+| Playground *(CMP `1.10.1` + Kotlin `2.3.21`)* | `wasmJsBrowserDistribution` (`CANVAS`) | `8,440.4 KiB` Skiko + `2,218.2 KiB` app | `10.79 MiB` raw / **`3,970.3 KiB`** (`3.88 MiB`) gz | [Live `demo-canvas/`](https://aryapreetam.github.io/luta/demo-canvas/) |
+| Playground *(CMP `1.13.0` + Kotlin `2.5.0`)* | `wasmJsBrowserDistribution` (`CANVAS`) | `7,241.1 KiB` Skiko + `2,609.9 KiB` app | `10.32 MiB` raw / **`3,959.8 KiB`** (`3.87 MiB`) gz | Only `-10.5 KiB` (`-0.26%`) gz vs. `1.10.1` Canvas ([Live `playground-canvas-latest/`](https://aryapreetam.github.io/luta/playground-canvas-latest/)) |
+| [Luta Starter](https://github.com/aryapreetam/luta-starter) *(Wizard M3)* | `wasmJsBrowserDistribution` (`DOM`, `Safe`) | `1,639.4 KiB` / `540.5 KiB` | — *(Webpack `.wasm` only)* | `241` imports verified; `47` parity nodes (`0%` pixel diff) |
+| [Material 3 Gallery](https://github.com/aryapreetam/compose-material-3-gallery) | `wasmJsBrowserDistribution` (`DOM`, `Safe`) | `5,504.0 KiB` / `1,499.3 KiB` | — *(Webpack `.wasm` only)* | `321` imports verified; `1,994` parity nodes (`0%` pixel diff) |
+| [Now in Android CMP](https://github.com/aryapreetam/now-in-cmp) | `wasmJsBrowserDistribution` (`DOM`, `Safe`) | `6,450.7 KiB` / `1,846.3 KiB` | — *(Webpack `.wasm` only)* | `416` imports verified; `68` rendered DOM nodes |
+
+---
+
+## 7. Reproducing Locally
 
 ```bash
 # DOM production distribution (Vite 8 + Rolldown, 0 B skiko.wasm, no .js.map)

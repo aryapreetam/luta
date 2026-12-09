@@ -104,12 +104,14 @@ object ViteConfigGenerator {
         """.trimIndent()
     }
 
-    private fun fsAllowList(vararg dirs: File?): String {
+    private fun fsAllowList(dirs: List<File?>): String {
         return dirs.filterNotNull()
             .map { it.absolutePath.replace('\\', '/') }
             .distinct()
             .joinToString(",\n                    ") { "'$it'" }
     }
+
+    private fun fsAllowList(vararg dirs: File?): String = fsAllowList(dirs.toList())
 
     fun generateViteConfig(
         outputConfigFile: File,
@@ -124,18 +126,24 @@ object ViteConfigGenerator {
         enableHmr: Boolean = false,
         nodeModulesDir: File? = null,
         publicDir: File? = null,
-        processedResourcesDir: File? = null
+        processedResourcesDir: File? = null,
+        additionalSrcDirs: List<File> = emptyList()
     ) {
         outputConfigFile.parentFile.mkdirs()
         val rootDirPath = rootDir.absolutePath.replace('\\', '/')
         val outputDirPath = outputDir.absolutePath.replace('\\', '/')
-        val srcDirPath = srcDir.absolutePath.replace('\\', '/')
+        val watchedSrcPaths = (listOf(srcDir) + additionalSrcDirs)
+            .map { it.absolutePath.replace('\\', '/') }
+            .distinct()
+        val watchedSrcEntries = watchedSrcPaths.joinToString(",\n                      ") { "'$it'" }
         val publicDirLine = if (publicDir != null) {
             "              publicDir: '${publicDir.absolutePath.replace('\\', '/')}',"
         } else {
             "              publicDir: false,"
         }
-        val allowEntries = fsAllowList(projectRootDir, outputDir, rootDir, nodeModulesDir, publicDir, processedResourcesDir)
+        val allowEntries = fsAllowList(
+            listOf(projectRootDir, outputDir, rootDir, nodeModulesDir, publicDir, processedResourcesDir) + additionalSrcDirs
+        )
         val aliasSetup = kgpAliasResolutionSnippet(nodeModulesDir)
         val isWindows = System.getProperty("os.name").lowercase().contains("windows")
         val gradlewFileName = if (isWindows) "gradlew.bat" else "gradlew"
@@ -181,8 +189,6 @@ $publicDirLine
                   ]
                 },
                 headers: {
-                  'Cross-Origin-Opener-Policy': 'same-origin',
-                  'Cross-Origin-Embedder-Policy': 'require-corp',
                   'Cache-Control': 'no-cache'
                 }
               },
@@ -191,9 +197,12 @@ $publicDirLine
                   name: 'luta-watcher',
                   configureServer(server) {
                     const kotlinDir = '$outputDirPath';
-                    const srcDir = '$srcDirPath';
+                    const watchedSrcDirs = [
+                      $watchedSrcEntries
+                    ];
                     let isCompiling = false;
                     let isDirty = false;
+                    let lastChangedFile = '';
                     let lastReloadTime = 0;
                     let reloadTimer = null;
                     let start = 0;
@@ -333,7 +342,8 @@ $publicDirLine
                         return;
                       }
                       isCompiling = true;
-                      console.log('\n[luta] Kotlin source modified. Recompiling...');
+                      const changedLabel = lastChangedFile ? ` (${'$'}{lastChangedFile})` : '';
+                      console.log(`\n[luta] Kotlin source modified${'$'}{changedLabel}. Recompiling...`);
                       start = Date.now();
                       ${if (ipcPort != null) "triggerIpcCompile();" else "triggerSpawnCompile();"}
                     }
@@ -348,9 +358,13 @@ $publicDirLine
                       debounceTimer = setTimeout(runCompile, 30);
                     }
 
-                    server.watcher.add(srcDir);
+                    for (const dir of watchedSrcDirs) {
+                      server.watcher.add(dir);
+                    }
                     server.watcher.on('all', (event, changedPath) => {
                       if (changedPath.endsWith('.kt') && (event === 'change' || event === 'add' || event === 'unlink')) {
+                        const rel = path.relative('$rootDirPath', changedPath).split(path.sep).join('/');
+                        lastChangedFile = rel || changedPath;
                         scheduleCompile();
                       }
                     });
@@ -406,8 +420,6 @@ $publicDirLine
                   ]
                 },
                 headers: {
-                  'Cross-Origin-Opener-Policy': 'same-origin',
-                  'Cross-Origin-Embedder-Policy': 'require-corp',
                   'Cache-Control': 'no-cache'
                 }
               }
@@ -490,10 +502,16 @@ $publicDirLine
                 if (import.meta.hot) {
                     import.meta.hot.on('luta:hmr-update', async (data) => {
                         const target = (data && data.entryPath) || "$entryPath";
+                        if (!target) {
+                            console.warn('[luta-hmr] Missing entryPath in update payload; falling back to full page reload.');
+                            window.location.reload();
+                            return;
+                        }
                         try {
                             await import(/* @vite-ignore */ (target + '?t=' + Date.now()));
                         } catch (err) {
-                            console.error('[luta-hmr] Swap failed, falling back to full-reload:', err);
+                            const reason = err instanceof Error ? `${'$'}{err.name}: ${'$'}{err.message}` : String(err);
+                            console.warn(`[luta-hmr] In-place JS module swap failed for ${'$'}{target} (${'$'}{reason}). Falling back to full page reload.`, err);
                             window.location.reload();
                         }
                     });

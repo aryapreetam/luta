@@ -1,125 +1,115 @@
 # Quickstart
 
-This guide builds a Compose Multiplatform web app rendered to native HTML DOM with `0 B` `skiko.wasm`.
+Run a Compose Multiplatform web app rendered to native HTML DOM (`0 B` `skiko.wasm`, `0` `<canvas>` nodes) without changing any `commonMain` UI code. Choose any of the three workflows below.
 
-!!! tip "Fastest Start: Ready-to-Run GitHub Template"
-    If you want a complete Android + iOS + Desktop + Web (`wasmJs` + `js`) project already pinned to Kotlin `2.3.21`, Compose Multiplatform `1.10.1`, Material 3, and Luta `0.0.2`, clone or click **Use this template** on [`aryapreetam/luta-starter`](https://github.com/aryapreetam/luta-starter) (live: [DOM](https://aryapreetam.github.io/luta-starter/) · [Canvas](https://aryapreetam.github.io/luta-starter/canvas/)).
+---
 
-## 1. Write Shared UI (`commonMain`)
+## 1. Clone or Use the `luta-starter` Template
 
-Create `src/commonMain/kotlin/App.kt`:
+[`aryapreetam/luta-starter`](https://github.com/aryapreetam/luta-starter) is a pre-configured Android + iOS + Desktop + Web (`wasmJs` + `js`) repository pinned to Kotlin `2.3.21` and Compose Multiplatform `1.10.1` ([live DOM](https://aryapreetam.github.io/luta-starter/) · [Canvas baseline](https://aryapreetam.github.io/luta-starter/canvas/)).
 
-```kotlin
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.text.BasicText
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.unit.dp
+On GitHub, click **Use this template → Create a new repository** (or clone `https://github.com/aryapreetam/luta-starter.git` directly):
 
-@Composable
-fun App() {
-  var count by rememberSaveable { mutableIntStateOf(0) }
-  Column(modifier = Modifier.padding(16.dp)) {
-    BasicText("Hello from Luta!")
-    BasicText(
-      text = "Clicks: $count",
-      modifier = Modifier
-        .padding(top = 8.dp)
-        .background(Color(0xFFEEF2FF))
-        .padding(8.dp)
-        .testTag("counter_btn")
-        .clickable { count++ }
-    )
-  }
-}
-```
+<figure class="luta-figure" markdown="1">
+![aryapreetam/luta-starter repository showing Use this template with Create a new repository and Open in a codespace options](../assets/clone-or-use-luta-starter-template.webp)
+<figcaption>The <code>aryapreetam/luta-starter</code> template menu on GitHub: create a new repository locally or launch a ready-to-run GitHub Codespace.</figcaption>
+</figure>
 
-## 2. Mount in Web Entry Point
-
-Create `src/wasmJsMain/kotlin/Main.kt` (and copy to `src/jsMain/kotlin/Main.kt` if using `hotRunJs`):
-
-```kotlin
-import androidx.compose.ui.ExperimentalComposeUiApi
-import androidx.compose.ui.window.ComposeViewport
-
-@OptIn(ExperimentalComposeUiApi::class)
-fun main() {
-  ComposeViewport(viewportContainerId = "root") {
-    App()
-  }
-}
-```
-
-Create `src/wasmJsMain/resources/index.html`:
-
-```html
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Luta App</title>
-</head>
-<body>
-  <div id="root" style="width: 100vw; height: 100vh;"></div>
-  <script src="app.js"></script>
-</body>
-</html>
-```
-
-## 3. Run in Development
+Then run from the repository root:
 
 ```bash
-# Fast dev loop (Kotlin/JS + Vite 8, preserves plain remember + rememberSaveable across edits)
-./gradlew hotRunJs
+# 1. Fast dev loop (Kotlin/JS + Vite 8 in-place swap; preserves remember + rememberSaveable)
+./gradlew :composeApp:hotRunJs
 
-# Kotlin/Wasm dev loop (Vite 8, full reload on recompile)
-./gradlew hotRunWasm
+# 2. Static Vite 8 dev server for Kotlin/Wasm (0 B skiko.wasm)
+./gradlew :composeApp:wasmJsViteRun
 
-# Direct static Vite serve for Wasm without file watcher
-./gradlew wasmJsViteRun
+# 3. Standard Compose Wasm dev server or production bundle
+./gradlew :composeApp:wasmJsBrowserRun
+./gradlew :composeApp:wasmJsBrowserDistribution   # or :composeApp:wasmJsViteDistribution
 ```
 
-## 4. Build Production Wasm & Verify Zero Skiko
+---
+
+## 2. Run in GitHub Codespaces (Zero Local Setup)
+
+To test `hotRunJs` in the browser without installing JDK, Gradle, or Node locally, open [**`aryapreetam/luta-starter`**](https://github.com/aryapreetam/luta-starter) and select **Use this template → Open in a codespace** (shown above).
+
+Once the Codespace terminal is ready, run `./gradlew :composeApp:hotRunJs` and open Vite port `5173` inside the editor:
+
+<div class="luta-figure-grid" markdown="1">
+  <figure class="luta-figure" markdown="1">
+  ![Running ./gradlew hotRunJs inside the GitHub Codespaces terminal](../assets/luta-starter-hmr-run_01.webp)
+  <figcaption>Start the dev server in the Codespaces terminal with <code>./gradlew :composeApp:hotRunJs</code>.</figcaption>
+  </figure>
+
+  <figure class="luta-figure" markdown="1">
+  ![Opening forwarded port 5173 via Preview in Editor inside GitHub Codespaces](../assets/luta-starter-editor-preview_02.webp)
+  <figcaption>In the <strong>Ports</strong> panel, right-click port <code>5173</code> and select <strong>Preview in Editor</strong> (or <strong>Open in Browser</strong>).</figcaption>
+  </figure>
+</div>
+
+The template app mounts inside VS Code Simple Browser over real HTML DOM nodes. Edit `composeApp/src/commonMain/kotlin/org/lutastarter/App.kt`, save, and watch the live DOM update in place with zero full-page reloads:
+
+<figure class="luta-figure" markdown="1">
+![Initial Cyclone app running inside Codespaces Simple Browser over HTML DOM](../assets/luta-starter-app-running_03.webp)
+<figcaption>The starter app running live over native HTML DOM inside Codespaces <strong>Simple Browser</strong>.</figcaption>
+</figure>
+
+<figure class="luta-figure" markdown="1">
+![Editing App.kt updates the live preview to Cyclone 🤝 DOM in 7000ms without page reload](../assets/luta-starter-app-update_04.webp)
+<figcaption>After editing <code>App.kt</code>, <code>:composeApp:hotRunJs</code> incrementally recompiles and swaps the DOM in place without reloading the tab.</figcaption>
+</figure>
+
+---
+
+## 3. Add Luta to a New Compose Multiplatform Wizard Project
+
+1. Generate a project at [Compose Multiplatform Wizard](https://terrakok.github.io/Compose-Multiplatform-Wizard/) with **Web (`Wasm` and `JS`)** enabled.
+2. In `gradle/libs.versions.toml`, pin Kotlin and Compose Multiplatform to the versions targeted by Luta `0.0.3`:
+
+    ```toml
+    [versions]
+    kotlin = "2.3.21"
+    compose = "1.10.1"
+    ```
+
+3. Verify `mavenCentral()` is present in `settings.gradle.kts` under both `pluginManagement` and `dependencyResolutionManagement` (see [Installation](installation.md)), then apply the Luta plugin in `composeApp/build.gradle.kts` and sync Gradle:
+
+    ```kotlin
+    plugins {
+      // ...existing multiplatform, compose, android/desktop plugins...
+      id("io.github.aryapreetam.luta") version "0.0.3"
+    }
+    ```
+
+    If the generated project only declared `wasmJs { browser() }`, also include `js { browser(); binaries.executable() }` inside `kotlin { ... }` to enable `./gradlew :composeApp:hotRunJs` alongside `wasmJsViteRun` / `wasmJsBrowserDistribution`.
+
+4. After Gradle sync finishes, `hotRunJs`, `wasmJsViteRun`, and `wasmJsViteDistribution` are ready immediately:
+
+    ```bash
+    # Live DOM edits with state preservation
+    ./gradlew :composeApp:hotRunJs
+
+    # Static Vite 8 serve for Kotlin/Wasm
+    ./gradlew :composeApp:wasmJsViteRun
+    ```
+
+---
+
+## Verify `0 B` `skiko.wasm` & Compare Against Canvas
+
+Switch between Luta (`Engine.DOM`) and upstream Skia Canvas (`Engine.CANVAS`) on the same codebase without changing Kotlin code:
 
 ```bash
-# Standard Compose Multiplatform distribution (Webpack + Binaryen)
-./gradlew wasmJsBrowserDistribution
+# Build upstream Skia Canvas baseline (ships skiko.wasm)
+./gradlew clean :composeApp:wasmJsBrowserDistribution -Pluta.engine=CANVAS
 
-# Or bundle with Vite 8 + Rolldown
-./gradlew wasmJsViteDistribution
+# Build Luta production Zero-Skiko DOM bundle (Vite 8 + Rolldown)
+./gradlew clean :composeApp:wasmJsViteDistribution
+
+# Confirm zero Skiko artifacts in DOM output (expected: empty)
+find composeApp/build/dist/wasmJs/vite -name "skiko.wasm"
 ```
 
-Confirm no Skiko runtime is present in the output:
-
-```bash
-find build/dist -name "skiko.wasm"
-# Expected output: empty
-```
-
-Serve `build/dist/wasmJs/productionExecutable/` locally (`python3 -m http.server 8080 --directory build/dist/wasmJs/productionExecutable`) and open browser DevTools:
-
-- `document.querySelector('canvas')` returns `null`.
-- `document.querySelector('[data-testid="counter_btn"]')` returns the rendered DOM node.
-- Clicking increments `Clicks: 0` to `Clicks: 1` synchronously inside the browser click event.
-
-## 5. Compare DOM vs. Canvas on the Same Project
-
-Switch between Luta (`Engine.DOM`) and upstream Skia Canvas (`Engine.CANVAS`) from the command line without editing `build.gradle.kts`:
-
-```bash
-# 1. Build upstream Skia Canvas baseline (includes skiko.wasm)
-./gradlew clean wasmJsBrowserDistribution -Pluta.engine=CANVAS
-
-# 2. Switch to Luta native HTML DOM (0 B skiko.wasm)
-./gradlew clean wasmJsViteDistribution
-```
+Open browser DevTools on any running DOM page to inspect `<div data-luta-viewport>`, `<button>`, `<svg>`, and `<span data-luta-text>` nodes directly (`document.querySelector('canvas') === null`).

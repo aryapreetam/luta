@@ -6,11 +6,11 @@
 
 ## 1. Coordinates & Compatibility
 
-- **Gradle Plugin:** `id("io.github.aryapreetam.luta") version "0.0.2"` (`io.github.aryapreetam.luta:luta-gradle-plugin:0.0.2` + `.gradle.plugin` marker on Maven Central)
+- **Gradle Plugin:** `id("io.github.aryapreetam.luta") version "0.0.3"` (`io.github.aryapreetam.luta:luta-gradle-plugin:0.0.3` + `.gradle.plugin` marker on Maven Central)
 - **Substituted Web Engine Modules (automatic):**
-  - `io.github.aryapreetam.luta:ui:0.0.2` (`ui-wasm-js`, `ui-js`)
-  - `io.github.aryapreetam.luta:ui-graphics:0.0.2` (`ui-graphics-wasm-js`, `ui-graphics-js`)
-  - `io.github.aryapreetam.luta:ui-text:0.0.2` (`ui-text-wasm-js`, `ui-text-js`)
+  - `io.github.aryapreetam.luta:ui:0.0.3` (`ui-wasm-js`, `ui-js`)
+  - `io.github.aryapreetam.luta:ui-graphics:0.0.3` (`ui-graphics-wasm-js`, `ui-graphics-js`)
+  - `io.github.aryapreetam.luta:ui-text:0.0.3` (`ui-text-wasm-js`, `ui-text-js`)
 - **Required Toolchain:** Compose Multiplatform `1.10.1`, Kotlin `2.3.21`, JDK `17+`, Gradle `8.x` / `9.x`.
 
 ---
@@ -45,7 +45,7 @@ plugins {
   kotlin("multiplatform") version "2.3.21"
   id("org.jetbrains.compose") version "1.10.1"
   id("org.jetbrains.kotlin.plugin.compose") version "2.3.21"
-  id("io.github.aryapreetam.luta") version "0.0.2"
+  id("io.github.aryapreetam.luta") version "0.0.3"
 }
 
 kotlin {
@@ -74,10 +74,12 @@ kotlin {
 
 ```kotlin
 import io.github.aryapreetam.luta.gradle.Engine
+import io.github.aryapreetam.luta.gradle.Optimization
 import io.github.aryapreetam.luta.gradle.ReloadMode
 
 luta {
   engine.set(Engine.DOM) // or Engine.CANVAS (disables Luta, retains Skiko)
+  optimization.set(Optimization.Safe) // Safe (default, strict IEEE 754 + traps) or Aggressive
   devServer {            // valid only when engine == Engine.DOM
     reloadMode.set(ReloadMode.HMR) // HMR | FULL_RELOAD | DISABLED
     port.set(5173)
@@ -90,10 +92,10 @@ luta {
 
 ## 4. Tasks & Behavior
 
-- `./gradlew hotRunJs` — Kotlin/JS + Vite 8 watcher with two-tier in-place ES module swap preserving plain `remember` and `rememberSaveable` state (automatic `SaveableStateRegistry` fallback on structural edits).
+- `./gradlew hotRunJs` — Kotlin/JS + Vite 8 watcher (watches transitive `ProjectDependency` `src/` directories) with two-tier in-place ES module swap preserving plain `remember` and `rememberSaveable` state.
 - `./gradlew hotRunWasm` — Kotlin/Wasm + Vite 8 watcher (full page reload on recompile).
 - `./gradlew wasmJsViteRun` — Static Vite 8 serve of dev Wasm output without file watching.
-- `./gradlew wasmJsBrowserDistribution` / `./gradlew wasmJsViteDistribution` — Production Wasm builds with `0 KB skiko.wasm` (pass `-Pluta.engine=CANVAS` to build an upstream Skiko Canvas baseline without modifying Gradle files).
-- `Modifier.testTag("id")` emits `data-testid="id"` directly on rendered HTML nodes.
-- Focused text fields mount foreground `<input>` (`singleLine` / `type="password"`) or `<textarea>` elements inside `innerTextField` bounds for native IME composition, Google Input Tools, drag-selection, and `Cmd/Ctrl+A/C/X/V/Z`.
-- Non-web configurations (`android*`, `ios*`, `jvm*`, metadata) are never modified.
+- `./gradlew wasmJsBrowserDistribution` / `./gradlew wasmJsViteDistribution` — Run `validateWasmBinary` and bundle production Wasm with `0 B` `skiko.wasm` (pass `-Pluta.engine=CANVAS` to build an upstream Skiko Canvas baseline without modifying Gradle files).
+- `./gradlew verifyWebParity` — Headless Chromium DOM/rect/computed-style/pixel gate comparing JS and Wasm outputs.
+- Layout containers map numerically (`DomLayoutClassifier`) to CSS `display: flex` and `display: grid` with `<= 0.1px` `translate3d` fallback; single-line inputs mount inside `<form data-luta-form="true" novalidate>` with 36 `ContentType` HTML `autocomplete` tokens and `DomAutofillManager`; focused text fields mount foreground `<input>` (`singleLine` / `type="password"`) or `<textarea>` controls inside `innerTextField` bounds for native IME composition, Google Input Tools, drag-selection, and `Cmd/Ctrl+A/C/X/V/Z`.
+- Non-web configurations (`android*`, `ios*`, `jvm*`, metadata) are never modified; audited runtime limitations (`WindowInsets`, `LayoutDirection.Rtl`, `Tab`/`Shift+Tab` focus traversal, `popstate`, `InlineTextContent`) are documented in `docs/reference/known-limitations.md`.

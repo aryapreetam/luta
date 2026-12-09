@@ -93,9 +93,11 @@ class LutaPluginFunctionalTest {
                     cfg.excludeRules.any { it.group == "org.jetbrains.skiko" }
                 }
                 val hasHotRunJs = tasks.names.contains("hotRunJs")
+                val hasVerifyWebParity = tasks.names.contains("verifyWebParity")
                 doLast {
                     println("WASM_EXCLUDES=" + wasmExcludesSkiko.get())
                     println("HAS_HOT_RUN_JS=" + hasHotRunJs)
+                    println("HAS_VERIFY_WEB_PARITY=" + hasVerifyWebParity)
                 }
             }
             """
@@ -108,6 +110,7 @@ class LutaPluginFunctionalTest {
 
             assertTrue(result.output.contains("WASM_EXCLUDES=false"))
             assertTrue(result.output.contains("HAS_HOT_RUN_JS=false"))
+            assertTrue(result.output.contains("HAS_VERIFY_WEB_PARITY=false"))
         }
     }
 
@@ -238,6 +241,7 @@ class LutaPluginFunctionalTest {
                 val hasHotRunJs = tasks.names.contains("hotRunJs")
                 val hasHotRunWasm = tasks.names.contains("hotRunWasm")
                 val hasWasmViteDist = tasks.names.contains("wasmJsViteDistribution")
+                val hasVerifyWebParity = tasks.names.contains("verifyWebParity")
                 doLast {
                     println("JVM_EXCLUDES=" + jvmExcludes.get())
                     println("WASM_EXCLUDES=" + wasmExcludes.get())
@@ -246,6 +250,7 @@ class LutaPluginFunctionalTest {
                     println("HAS_HOT_RUN_JS=" + hasHotRunJs)
                     println("HAS_HOT_RUN_WASM=" + hasHotRunWasm)
                     println("HAS_WASM_VITE_DIST=" + hasWasmViteDist)
+                    println("HAS_VERIFY_WEB_PARITY=" + hasVerifyWebParity)
                 }
             }
             """
@@ -263,6 +268,7 @@ class LutaPluginFunctionalTest {
             assertTrue(result.output.contains("HAS_HOT_RUN_JS=true"))
             assertTrue(result.output.contains("HAS_HOT_RUN_WASM=true"))
             assertTrue(result.output.contains("HAS_WASM_VITE_DIST=true"))
+            assertTrue(result.output.contains("HAS_VERIFY_WEB_PARITY=true"))
         }
     }
 
@@ -395,6 +401,330 @@ class LutaPluginFunctionalTest {
                 .buildAndFail()
 
             assertTrue(result.output.contains("Invalid -Pluta.engine='WEBGPU'. Expected DOM or CANVAS."))
+        }
+    }
+
+    @Test
+    fun `verifyWebParity fails fast when only wasmJs target is configured`() {
+        withTestProject(
+            """
+            import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
+
+            plugins {
+                kotlin("multiplatform")
+                id("io.github.aryapreetam.luta")
+            }
+
+            repositories {
+                mavenCentral()
+            }
+
+            kotlin {
+                @OptIn(ExperimentalWasmDsl::class)
+                wasmJs {
+                    browser()
+                    binaries.executable()
+                }
+            }
+            """
+        ) { projectDir ->
+            val result = GradleRunner.create()
+                .withProjectDir(projectDir)
+                .withPluginClasspath()
+                .withArguments("verifyWebParity")
+                .buildAndFail()
+
+            assertTrue(result.output.contains("Both Kotlin 'js' and 'wasmJs' browser executable targets are required"))
+        }
+    }
+
+    @Test
+    fun `Multi-module project watches transitive ProjectDependency source dirs cleanly under configuration cache`() {
+        val rootDir = Files.createTempDirectory("luta-multimodule-cc-test").toFile()
+        try {
+            rootDir.resolve("settings.gradle.kts").writeText(
+                """
+                rootProject.name = "multi-app"
+                include(":app", ":shared-ui", ":design-system")
+                """.trimIndent()
+            )
+            rootDir.resolve("build.gradle.kts").writeText(
+                """
+                plugins {
+                    kotlin("multiplatform") apply false
+                    id("io.github.aryapreetam.luta") apply false
+                }
+                """.trimIndent()
+            )
+            rootDir.resolve("design-system/build.gradle.kts").apply { parentFile.mkdirs() }.writeText(
+                """
+                import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
+
+                plugins {
+                    kotlin("multiplatform")
+                }
+                repositories { mavenCentral() }
+                kotlin {
+                    @OptIn(ExperimentalWasmDsl::class)
+                    wasmJs { browser() }
+                    js { browser() }
+                }
+                """.trimIndent()
+            )
+            rootDir.resolve("shared-ui/build.gradle.kts").apply { parentFile.mkdirs() }.writeText(
+                """
+                import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
+
+                plugins {
+                    kotlin("multiplatform")
+                }
+                repositories { mavenCentral() }
+                kotlin {
+                    @OptIn(ExperimentalWasmDsl::class)
+                    wasmJs { browser() }
+                    js { browser() }
+                    sourceSets {
+                        commonMain.dependencies {
+                            implementation(project(":design-system"))
+                        }
+                    }
+                }
+                """.trimIndent()
+            )
+            rootDir.resolve("app/build.gradle.kts").apply { parentFile.mkdirs() }.writeText(
+                """
+                import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
+                import io.github.aryapreetam.luta.gradle.HotRunJsTask
+                import io.github.aryapreetam.luta.gradle.HotRunWasmTask
+
+                plugins {
+                    kotlin("multiplatform")
+                    id("io.github.aryapreetam.luta")
+                }
+                repositories { mavenCentral() }
+                kotlin {
+                    @OptIn(ExperimentalWasmDsl::class)
+                    wasmJs {
+                        browser()
+                        binaries.executable()
+                    }
+                    js {
+                        browser()
+                        binaries.executable()
+                    }
+                    sourceSets {
+                        commonMain.dependencies {
+                            implementation(project(":shared-ui"))
+                        }
+                    }
+                }
+
+                tasks.register("verifyWatchedDirs") {
+                    val jsDirs = tasks.named("hotRunJs", HotRunJsTask::class.java).flatMap { it.watchedSourceDirs }
+                    val wasmDirs = tasks.named("hotRunWasm", HotRunWasmTask::class.java).flatMap { it.watchedSourceDirs }
+                    doLast {
+                        println("JS_WATCHED=" + jsDirs.get().joinToString("|"))
+                        println("WASM_WATCHED=" + wasmDirs.get().joinToString("|"))
+                    }
+                }
+                """.trimIndent()
+            )
+
+            val first = GradleRunner.create()
+                .withProjectDir(rootDir)
+                .withPluginClasspath()
+                .withArguments(":app:verifyWatchedDirs", "--configuration-cache")
+                .build()
+            val expectedApp = rootDir.resolve("app/src").absolutePath
+            val expectedShared = rootDir.resolve("shared-ui/src").absolutePath
+            val expectedDesign = rootDir.resolve("design-system/src").absolutePath
+            assertTrue(first.output.contains(expectedApp), "Missing :app/src in ${first.output}")
+            assertTrue(first.output.contains(expectedShared), "Missing :shared-ui/src in ${first.output}")
+            assertTrue(first.output.contains(expectedDesign), "Missing :design-system/src in ${first.output}")
+
+            val second = GradleRunner.create()
+                .withProjectDir(rootDir)
+                .withPluginClasspath()
+                .withArguments(":app:verifyWatchedDirs", "--configuration-cache")
+                .build()
+            assertTrue(second.output.contains("Configuration cache entry reused"), "Expected CC reuse: ${second.output}")
+            assertTrue(second.output.contains(expectedShared))
+            assertTrue(second.output.contains(expectedDesign))
+        } finally {
+            rootDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `Optimization policy defaults to Safe and Aggressive opt-in adjusts Binaryen flags cleanly`() {
+        withTestProject(
+            """
+            import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
+            import org.jetbrains.kotlin.gradle.targets.wasm.binaryen.BinaryenExec
+            import io.github.aryapreetam.luta.gradle.Optimization
+
+            plugins {
+                kotlin("multiplatform")
+                id("io.github.aryapreetam.luta")
+            }
+
+            repositories {
+                mavenCentral()
+            }
+
+            val optModeProp = providers.gradleProperty("testOpt")
+            if (optModeProp.orNull == "Aggressive") {
+                luta {
+                    optimization.set(Optimization.Aggressive)
+                }
+            }
+
+            kotlin {
+                @OptIn(ExperimentalWasmDsl::class)
+                wasmJs {
+                    browser()
+                    binaries.executable()
+                }
+            }
+
+            tasks.register("verifyOptimization") {
+                val argsProvider = tasks.named("compileProductionExecutableKotlinWasmJsOptimize", BinaryenExec::class.java)
+                    .map { it.binaryenArgs.toList() }
+                val hasValidate = tasks.names.contains("validateWasmBinary")
+                val distDeps = tasks.named("wasmJsBrowserDistribution").map { t ->
+                    t.taskDependencies.getDependencies(t).map { it.name }
+                }
+                doLast {
+                    println("BINARYEN_ARGS=" + argsProvider.get().joinToString(" "))
+                    println("HAS_VALIDATE=" + hasValidate)
+                    println("DIST_HAS_VALIDATE=" + distDeps.get().contains("validateWasmBinary"))
+                }
+            }
+            """
+        ) { projectDir ->
+            // 1. Default Safe mode
+            val safeRes = GradleRunner.create()
+                .withProjectDir(projectDir)
+                .withPluginClasspath()
+                .withArguments("verifyOptimization", "--configuration-cache")
+                .build()
+            assertTrue(safeRes.output.contains("HAS_VALIDATE=true"))
+            assertTrue(safeRes.output.contains("DIST_HAS_VALIDATE=true"))
+            assertTrue(safeRes.output.contains("--enable-gc"))
+            assertTrue(safeRes.output.contains("-Oz"))
+            assertFalse(safeRes.output.contains("--fast-math"))
+            assertFalse(safeRes.output.contains("--traps-never-happen"))
+
+            // 2. Opt-in Aggressive via DSL
+            val aggDslRes = GradleRunner.create()
+                .withProjectDir(projectDir)
+                .withPluginClasspath()
+                .withArguments("verifyOptimization", "-PtestOpt=Aggressive", "--configuration-cache")
+                .build()
+            assertTrue(aggDslRes.output.contains("--fast-math"))
+            assertTrue(aggDslRes.output.contains("--strip-producers"))
+            assertTrue(aggDslRes.output.contains("--converge"))
+
+            // 3. Opt-in Aggressive via CLI property override
+            val aggPropRes = GradleRunner.create()
+                .withProjectDir(projectDir)
+                .withPluginClasspath()
+                .withArguments("verifyOptimization", "-Pluta.optimization=Aggressive", "--configuration-cache")
+                .build()
+            assertTrue(aggPropRes.output.contains("--fast-math"))
+            assertTrue(aggPropRes.output.contains("--strip-producers"))
+            assertTrue(aggPropRes.output.contains("--converge"))
+        }
+    }
+
+    @Test
+    fun `Engine CANVAS omits validateWasmBinary, rejects explicit optimization, and invalid luta optimization fails fast`() {
+        withTestProject(
+            """
+            import io.github.aryapreetam.luta.gradle.Engine
+            import io.github.aryapreetam.luta.gradle.Optimization
+
+            plugins {
+                id("io.github.aryapreetam.luta")
+            }
+
+            luta {
+                engine.set(Engine.CANVAS)
+                optimization.set(Optimization.Safe)
+            }
+            """
+        ) { projectDir ->
+            val result = GradleRunner.create()
+                .withProjectDir(projectDir)
+                .withPluginClasspath()
+                .withArguments("tasks")
+                .buildAndFail()
+
+            assertTrue(result.output.contains("luta.optimization cannot be configured when engine = Engine.CANVAS"))
+        }
+
+        withTestProject(
+            """
+            plugins {
+                id("io.github.aryapreetam.luta")
+            }
+            """
+        ) { projectDir ->
+            val result = GradleRunner.create()
+                .withProjectDir(projectDir)
+                .withPluginClasspath()
+                .withArguments("tasks", "-Pluta.optimization=TURBO")
+                .buildAndFail()
+
+            assertTrue(result.output.contains("Invalid -Pluta.optimization='TURBO'. Expected Safe or Aggressive."))
+        }
+    }
+
+    @Test
+    fun `KotlinJsIrLink tracks Luta engine and coreVersion inputs across DOM and CANVAS`() {
+        withTestProject(
+            """
+            plugins {
+                kotlin("multiplatform")
+                id("io.github.aryapreetam.luta")
+            }
+
+            repositories {
+                mavenCentral()
+            }
+
+            kotlin {
+                js {
+                    browser()
+                    binaries.executable()
+                }
+            }
+
+            tasks.register("verifyIrLinkInputs") {
+                val linkProps = tasks.named("compileDevelopmentExecutableKotlinJs").map { t ->
+                    t.inputs.properties.filterKeys { it == "lutaEngine" || it == "lutaCacheStamp" }
+                }
+                doLast {
+                    println("IR_PROPS=" + linkProps.get().toSortedMap())
+                }
+            }
+            """
+        ) { projectDir ->
+            val domRes = GradleRunner.create()
+                .withProjectDir(projectDir)
+                .withPluginClasspath()
+                .withArguments("verifyIrLinkInputs", "-Pluta.coreVersion=0.0.3-SNAPSHOT", "--configuration-cache")
+                .build()
+            assertTrue(domRes.output.contains("lutaEngine=DOM"))
+            assertTrue(domRes.output.contains("lutaCacheStamp=DOM|io.github.aryapreetam.luta|0.0.3-SNAPSHOT"))
+
+            val canvasRes = GradleRunner.create()
+                .withProjectDir(projectDir)
+                .withPluginClasspath()
+                .withArguments("verifyIrLinkInputs", "-Pluta.engine=CANVAS", "--configuration-cache")
+                .build()
+            assertTrue(canvasRes.output.contains("lutaEngine=CANVAS"))
+            assertTrue(canvasRes.output.contains("lutaCacheStamp=CANVAS"))
         }
     }
 }

@@ -33,7 +33,8 @@ pre,
 .md-typeset .demo-embed-frame {
     display: block;
     width: 100%;
-    height: 440px;
+    height: 640px;
+    max-height: 75vh;
     border: 0;
     background: #f8fafc;
 }
@@ -48,9 +49,17 @@ pre,
     font-weight: 600;
 }
 
-/* Editorial figures & inline SVG benchmark charts (dark/light adaptive) */
+/* Screenshots already carry window frames; keep figure wrapper borderless */
 .md-typeset .luta-figure {
     margin: 1.5rem 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+}
+
+/* Editorial inline SVG benchmark charts (dark/light adaptive card) */
+.md-typeset .luta-figure--chart,
+.md-typeset .luta-figure:has(> svg) {
     padding: 1.15rem 1.25rem;
     border: 1px solid var(--md-default-fg-color--lightest, rgba(128, 128, 128, 0.22));
     border-radius: 10px;
@@ -67,14 +76,33 @@ pre,
     display: block;
     width: 100%;
     height: auto;
-    border-radius: 6px;
-    border: 1px solid var(--md-default-fg-color--lightest, rgba(128, 128, 128, 0.2));
+    border: 0;
+    border-radius: 0;
+}
+
+/* Side-by-side 2-column screenshot grid with individual captions */
+.md-typeset .luta-figure-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1rem;
+    margin: 1.5rem 0;
+    align-items: start;
+}
+
+.md-typeset .luta-figure-grid .luta-figure {
+    margin: 0;
+}
+
+@media (max-width: 48rem) {
+    .md-typeset .luta-figure-grid {
+        grid-template-columns: 1fr;
+    }
 }
 
 .md-typeset .luta-figure figcaption {
-    margin: 0.75rem 0 0 !important;
+    margin: 0.65rem 0 0 !important;
     max-width: none !important;
-    font-size: 0.72rem !important;
+    font-size: 0.76rem !important;
     line-height: 1.5;
     font-style: normal;
     color: var(--md-default-fg-color--light);

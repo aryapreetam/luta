@@ -3,7 +3,7 @@
   <span style="vertical-align: middle; margin-left: 8px;">Luta</span>
 </h1>
 
-<p align="center">Zero-Skiko native HTML DOM rendering engine for JetBrains Compose Multiplatform on Web (<code>wasmJs</code> and <code>js</code>).</p>
+<p align="center">Native HTML DOM rendering engine for JetBrains Compose Multiplatform on Web (<code>wasmJs</code> and <code>js</code>).</p>
 
 <p align="center">
   <a href="https://github.com/aryapreetam/luta/actions/workflows/release.yml">
@@ -16,34 +16,38 @@
     <img src="https://kotl.in/badges/experimental.svg" alt="Kotlin Experimental">
   </a>
 </p>
-
+<video autoplay loop muted playsinline controls style="width: 100%; display: block; border: 0; outline: none; margin: 1.25rem 0;">
+  <source src="assets/luta-demo-1080p.mp4" type="video/mp4" />
+</video>
 <p class="hero-links">
   <a href="demo/">Live Playground (DOM)</a> |
-  <a href="demo-canvas/">Playground (Canvas)</a> |
+  <a href="demo-canvas/">Playground (Canvas 1.10)</a> |
+  <a href="playground-canvas-latest/">Playground (Canvas 1.13 / Kotlin 2.5)</a> |
   <a href="https://github.com/aryapreetam/luta-starter">Starter Template</a> |
   <a href="getting-started/quickstart/">Quickstart</a> |
   <a href="configuration/gradle-plugin/">Gradle Plugin DSL</a> |
   <a href="reference/benchmarks/">Benchmarks</a> |
+  <a href="reference/known-limitations/">Known Limitations</a> |
   <a href="blog/">Blog</a>
 </p>
 
-JetBrains' standard Compose Multiplatform for Web ships the Skia WebAssembly runtime (`skiko.wasm` + `skiko.mjs`, `9,058 KiB` raw / `3,276 KiB` gzipped before app code) for pixel-uniform canvas rendering. Luta offers an opt-in web rendering mode (`Engine.DOM`, reversible via `Engine.CANVAS`) that maps Compose UI to native HTML DOM nodes (`<div>`, `<span>`, `<button>`, `<svg>`), while leaving Android, iOS, and Desktop targets on upstream Compose.
+JetBrains' standard Compose Multiplatform for Web ships the Skia WebAssembly runtime (`skiko.wasm` is `8.24 MiB` raw / `3.13 MiB` gz in CMP `1.10.1`, or `7.07 MiB` raw / `2.89 MiB` gz in CMP `1.13.0`) for pixel-uniform canvas rendering. Luta offers an opt-in web rendering mode (`Engine.DOM`, reversible via `Engine.CANVAS`) that maps Compose UI to native HTML DOM nodes (`<div>`, `<span>`, `<button>`, `<form>`, `<input>`, `<svg>`), while leaving Android, iOS, and Desktop targets on upstream Compose.
 
-- Compiles `commonMain` Compose UI directly to real HTML DOM nodes (using CSS fast paths and `<svg>` for vector paths, gradients, and color filters).
-- Excludes `org.jetbrains.skiko` strictly on web configurations (`wasmJs*`, `js*`) with zero changes to mobile or desktop builds.
-- Mounts foreground `<input>` (`singleLine` / `type="password"`) and `<textarea>` controls inside `innerTextField` bounds on focus for OS/browser IME composition, Google Input Tools, `Cmd/Ctrl+A/C/X/V/Z` shortcuts, and drag-selection while leaving Material 3 decorations intact; enables `user-select: text` on static copy, mounts native `HTMLElement`s via `WebElementView`, and dispatches clicks synchronously inside native browser events.
-- Includes Vite 8 dev tasks (`hotRunJs` with two-tier in-place `remember` + `rememberSaveable` preservation, `hotRunWasm`, `wasmJsViteRun`) and production bundling (`wasmJsViteDistribution`).
+- Maps `commonMain` Compose container geometry (`DomLayoutClassifier`) to native CSS Flexbox (`display: flex`) and Grid (`display: grid`) with `<= 0.1px` `translate3d` fallback, using CSS fast paths for shapes/blurs/opacity and `<svg>` for paths, gradients, and filters.
+- Excludes `org.jetbrains.skiko` strictly on web configurations (`wasmJs*`, `js*`), verifies production outputs with `validateWasmBinary`, and defaults Binaryen to `Optimization.Safe` (preserving IEEE 754 semantics and traps).
+- Mounts foreground `<input>` (`singleLine` / `type="password"` inside `<form data-luta-form="true" novalidate>` with 36 `ContentType` `autocomplete` tokens) and `<textarea>` controls inside `innerTextField` bounds for OS/browser IMEs, Google Input Tools, `Cmd/Ctrl+A/C/X/V/Z`, and drag-selection; enables `user-select: text` on static copy, mounts `WebElementView` inside its `LayoutNode` DOM subtree, and dispatches clicks synchronously inside native browser events.
+- Includes Vite 8 dev tasks (`hotRunJs` with transitive multi-module watching and two-tier in-place `remember` + `rememberSaveable` preservation, `hotRunWasm`, `wasmJsViteRun`), `verifyWebParity`, and `wasmJsViteDistribution`.
 
 ---
 
 ## Live Zero-Skiko Playground
 
-The embedded app below is compiled from [`samples/playground`](https://github.com/aryapreetam/luta/tree/main/samples/playground) (`commonMain` Compose Foundation -> `wasmJs`). Right-click any element inside it and open browser DevTools to inspect real HTML and SVG nodes (`0` `<canvas>` elements, `0 B` `skiko.wasm`), test `Cmd/Ctrl+F` find-in-page, or compare directly against the [Canvas baseline (`-Pluta.engine=CANVAS`)](https://aryapreetam.github.io/luta/demo-canvas/) compiled from the same code.
+The embedded app below is compiled from [`samples/playground`](https://github.com/aryapreetam/luta/tree/main/samples/playground) (`commonMain` Compose Foundation -> `wasmJs`). Right-click any element inside it and open browser DevTools to inspect real HTML `<form>`, `<input>`, `<button>`, and `<svg>` nodes (`0` `<canvas>` elements, `0 B` `skiko.wasm`), test drag-selection, or compare directly against [Canvas 1.10.1 (`-Pluta.engine=CANVAS`)](https://aryapreetam.github.io/luta/demo-canvas/) and [Canvas 1.13.0 + Kotlin 2.5 (`-PcmpProfile=1.13`)](https://aryapreetam.github.io/luta/playground-canvas-latest/) compiled from the same code.
 
 <div class="demo-embed-shell">
   <div class="demo-embed-bar">
     <span><strong>Live Kotlin/Wasm DOM Playground</strong> — <code>Engine.DOM</code></span>
-    <span><a href="demo-canvas/" target="_blank" rel="noopener">Compare Canvas</a> · <a href="demo/" target="_blank" rel="noopener">Open full page &rarr;</a></span>
+    <span><a href="demo-canvas/" target="_blank" rel="noopener">Canvas 1.10</a> · <a href="playground-canvas-latest/" target="_blank" rel="noopener">Canvas 1.13 (Kotlin 2.5)</a> · <a href="demo/" target="_blank" rel="noopener">Open full page &rarr;</a></span>
   </div>
   <iframe class="demo-embed-frame" src="demo/" title="Luta Live Zero-Skiko Wasm Playground"></iframe>
 </div>
@@ -75,7 +79,7 @@ In your Compose Multiplatform module's `build.gradle.kts`:
 
 ```kotlin
 plugins {
-  id("io.github.aryapreetam.luta") version "0.0.2"
+  id("io.github.aryapreetam.luta") version "0.0.3"
 }
 ```
 

@@ -8,6 +8,8 @@ cd "${LUTA_ROOT}"
 SERVE=false
 ECOSYSTEM=false
 PORT=8000
+CORE_VERSION=""
+LUTA_CORE_FLAGS=()
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -23,9 +25,14 @@ while [[ $# -gt 0 ]]; do
       ECOSYSTEM=true
       shift
       ;;
+    --core-version)
+      CORE_VERSION="${2:?Missing value for --core-version}"
+      LUTA_CORE_FLAGS=("-Pluta.coreVersion=${CORE_VERSION}")
+      shift 2
+      ;;
     *)
       echo "Unknown option: $1"
-      echo "Usage: $0 [--ecosystem] [--serve [port]]"
+      echo "Usage: $0 [--ecosystem] [--core-version <ver>] [--serve [port]]"
       exit 1
       ;;
   esac
@@ -36,20 +43,26 @@ echo " LUTA DOCUMENTATION & LIVE APPS BUILDER"
 echo "============================================================="
 
 # 1. Build MkDocs Site with strict validation
-echo "==> 1/3: Building MkDocs Material documentation..."
+echo "==> 1/4: Building MkDocs Material documentation..."
 mkdocs build --strict --clean
 touch site/.nojekyll
-mkdir -p site/starter site/starter-canvas site/demo site/demo-canvas
+mkdir -p site/starter site/starter-canvas site/demo site/demo-canvas site/playground-canvas-latest
 
 # 2. Build Starter & Playground Canvas baselines BEFORE Vite DOM builds so productionExecutable matches Canvas only
-echo "==> 2/3: Building Starter & Playground Canvas baselines (-Pluta.engine=CANVAS)..."
+echo "==> 2/4: Building Starter & Playground Canvas baselines (CMP 1.10.1, -Pluta.engine=CANVAS)..."
 "${LUTA_ROOT}/gradlew" :samples:starter:wasmJsBrowserDistribution :samples:playground:wasmJsBrowserDistribution -Pluta.engine=CANVAS --no-configuration-cache
 cp -r samples/starter/build/dist/wasmJs/productionExecutable/* site/starter-canvas/
 cp -r samples/playground/build/dist/wasmJs/productionExecutable/* site/demo-canvas/
 
-# 3. Build Zero-Skiko Wasm Starter & Playground via Vite 8 + Rolldown
-echo "==> 3/3: Building Live Zero-Skiko Starter & Playground (Vite DOM)..."
-"${LUTA_ROOT}/gradlew" :samples:starter:wasmJsViteDistribution :samples:playground:wasmJsViteDistribution --no-configuration-cache
+# 3. Build Latest Canvas baseline (CMP 1.13.0 + Kotlin 2.5.0) from the same Playground sources
+echo "==> 3/4: Building Playground Canvas Latest baseline (CMP 1.13.0 + Kotlin 2.5.0)..."
+rm -rf samples/playground/build/dist/wasmJs/productionExecutable
+"${LUTA_ROOT}/gradlew" :samples:playground:wasmJsBrowserDistribution -Pluta.engine=CANVAS -PcmpProfile=1.13 --rerun-tasks --no-configuration-cache
+cp -r samples/playground/build/dist/wasmJs/productionExecutable/* site/playground-canvas-latest/
+
+# 4. Build Zero-Skiko Wasm Starter & Playground via Vite 8 + Rolldown
+echo "==> 4/4: Building Live Zero-Skiko Starter & Playground (Vite DOM)..."
+"${LUTA_ROOT}/gradlew" :samples:starter:wasmJsViteDistribution :samples:playground:wasmJsViteDistribution "${LUTA_CORE_FLAGS[@]}" --no-configuration-cache
 
 SKIKO_MATCHES=$(find samples/starter/build/dist/wasmJs/vite samples/playground/build/dist/wasmJs/vite -name "*skiko*" || true)
 if [ -n "${SKIKO_MATCHES}" ]; then
@@ -121,6 +134,8 @@ PY
     fi
   }
 
+  stage_dom_dir "luta-starter (DOM)" "../luta-starter/composeApp/build/dist/wasmJs/vite" "${PREVIEW_ROOT}/luta-starter"
+  stage_canvas_dir "luta-starter (Canvas)" "../luta-starter/composeApp/build/dist/wasmJs/productionExecutable" "${PREVIEW_ROOT}/luta-starter/canvas"
   stage_dom_dir "compose-material-3-gallery (DOM)" "../compose-material-3-gallery/composeApp/build/dist/wasmJs/vite" "${PREVIEW_ROOT}/compose-material-3-gallery"
   stage_canvas_dir "compose-material-3-gallery (Canvas)" "../compose-material-3-gallery/composeApp/build/dist/wasmJs/productionExecutable" "${PREVIEW_ROOT}/compose-material-3-gallery/canvas"
   stage_dom_dir "now-in-cmp (DOM)" "../now-in-cmp/app/webApp/build/dist/wasmJs/vite" "${PREVIEW_ROOT}/now-in-cmp"
@@ -136,10 +151,11 @@ echo "============================================================="
 echo " Build complete!"
 echo " - Serving directory : ${SERVE_DIR}"
 echo " - Landing & Docs    : ${DOC_URL}"
-echo " - Playground DOM    : ${DOC_URL}demo/"
-echo " - Playground Canvas : ${DOC_URL}demo-canvas/"
-echo " - Starter DOM       : ${DOC_URL}starter/"
-echo " - Starter Canvas    : ${DOC_URL}starter-canvas/"
+echo " - Playground DOM         : ${DOC_URL}demo/"
+echo " - Playground Canvas      : ${DOC_URL}demo-canvas/"
+echo " - Playground Canvas 1.13 : ${DOC_URL}playground-canvas-latest/"
+echo " - Starter DOM            : ${DOC_URL}starter/"
+echo " - Starter Canvas         : ${DOC_URL}starter-canvas/"
 echo "============================================================="
 
 if [[ "${SERVE}" == "true" ]]; then

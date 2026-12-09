@@ -5,6 +5,27 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.0.3] - 2026-12-09
+
+### Added
+- **Core Web Engine:**
+  - `DomLayoutClassifier` mapping placed Compose child geometry (`<= 0.1px` tolerance) to native CSS Flexbox (`display: flex`) and Grid (`display: grid`) containers, with `translate3d` fallback for overlapping or transformed layers.
+  - Native `<form data-luta-form="true" novalidate>` wrapper for focused single-line inputs, HTML `autocomplete` attribute mapping across 36 `ContentType` flags (plus `KeyboardType` fallbacks), and `DomAutofillManager` (`commit()` / `cancel()`).
+- **Gradle Plugin:**
+  - `luta.optimization` policy (`Optimization.Safe` default, stripping `--fast-math`, `-ffm`, `--traps-never-happen`, and `-tnh` from Binaryen; `Optimization.Aggressive` opt-in), overrideable via `-Pluta.optimization=Safe|Aggressive`.
+  - `validateWasmBinary` Node V8 verification gate checking `WebAssembly.validate`, `memory`/`_start` exports, `*.import-object.mjs` closure, and zero Skiko artifacts/imports before `wasmJsBrowserDistribution` / `wasmJsViteDistribution`.
+  - `verifyWebParity` headless Chromium gate comparing `js` vs. `wasmJs` DOM trees, bounding rects, computed CSS styles, ARIA attributes, and rendered pixels.
+  - Multi-module `hotRunJs` / `hotRunWasm` watching across transitive Gradle `ProjectDependency` `src/` trees, plus automatic `KotlinJsIrLink` incremental cache invalidation across engine/version changes.
+- **Verification & Docs:**
+  - Added `:tests:web-e2e` and `scripts/verify-web-e2e.mjs` covering Playground interactions, Input Matrix checks, strict CSP verification (`:samples:starter`), and Binaryen `Optimization.Safe` IEEE 754 + Web Crypto compliance (`--phase2 --prod-wasm`).
+  - Published architectural comparison, Core Web Vitals benchmarks, CSP guide, `0.0.3` Capability Matrix, and `llms.txt`.
+
+### Changed
+- Removed `Cross-Origin-Opener-Policy` and `Cross-Origin-Embedder-Policy: require-corp` headers from generated Vite dev server configs (`hotRunJs`, `hotRunWasm`, `wasmJsViteRun`) while keeping `Cache-Control: no-cache`, aligning dev servers with production Vite builds and avoiding cross-origin asset/embed blocks.
+
+### Fixed
+- Scoped local init scripts to root Gradle builds (`gradle.parent == null`), fixed `luta-font-*` normalization in `ParityScriptGenerator`, and replaced experimental Kotlin string literals so `luta-plugin` remains compatible with Gradle `8.14+` consumers.
+
 ## [0.0.2] - 2026-12-07
 
 ### Added

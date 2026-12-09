@@ -1,0 +1,163 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [ main ]
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  JAVA_VERSION: '21'
+  PLAYWRIGHT_VERSION: '1.58.2'
+
+jobs:
+  plugin-tests:
+    name: Plugin Unit & Functional Tests
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'zulu'
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run luta-plugin check
+        run: ./gradlew -p luta-plugin check --no-configuration-cache
+
+  web-parity-and-e2e:
+    name: Web Parity, Input Matrix E2E & Zero-Skiko Gate
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository with core submodule
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          submodules: true
+
+      - name: Set up JDK
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'zulu'
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Ensure Luta core artifacts exist in Central or local Maven
+        run: |
+          set -euo pipefail
+          LIB_GROUP=$(grep '^libGroup=' gradle.properties | cut -d'=' -f2 | tr -d '[:space:]')
+          LIB_VERSION=$(grep '^libVersion=' gradle.properties | cut -d'=' -f2 | tr -d '[:space:]')
+          COMPOSE_VERSION=$(grep '^compose = ' gradle/libs.versions.toml | cut -d'"' -f2 | tr -d '[:space:]')
+          GROUP_PATH="${LIB_GROUP//.//}"
+          POM_URL="https://repo1.maven.org/maven2/${GROUP_PATH}/ui/${LIB_VERSION}/ui-${LIB_VERSION}.pom"
+
+          CORE_CHANGED=false
+          if [ "${{ github.event_name }}" = "pull_request" ] && [ -n "${{ github.event.pull_request.base.sha }}" ]; then
+            if git diff --name-only "${{ github.event.pull_request.base.sha }}" HEAD -- core | grep -q .; then
+              CORE_CHANGED=true
+            fi
+          elif git rev-parse -q --verify HEAD~1 >/dev/null 2>&1; then
+            if git diff --name-only HEAD~1 HEAD -- core | grep -q .; then
+              CORE_CHANGED=true
+            fi
+          fi
+
+          if [ "$CORE_CHANGED" = "false" ] && curl -fsI "$POM_URL" >/dev/null 2>&1; then
+            echo "Found ${LIB_GROUP}:ui:${LIB_VERSION} on Maven Central and core/ unchanged."
+            exit 0
+          fi
+
+          echo "Staging local core artifacts from submodule (CORE_CHANGED=${CORE_CHANGED}, POM live check skipped/404)..."
+          if [ -n "${ANDROID_HOME:-}" ] && [ ! -d "$ANDROID_HOME/platforms/android-33" ]; then
+            (set +o pipefail; yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-33" >/dev/null)
+          fi
+          CORE_TEMP_M2="${RUNNER_TEMP}/luta-core-raw-m2"
+          mkdir -p "$CORE_TEMP_M2"
+          (
+            cd core
+            ./gradlew \
+              :compose:ui:ui:publishJsPublicationToMavenLocal \
+              :compose:ui:ui:publishWasmJsPublicationToMavenLocal \
+              :compose:ui:ui-graphics:publishJsPublicationToMavenLocal \
+              :compose:ui:ui-graphics:publishWasmJsPublicationToMavenLocal \
+              :compose:ui:ui-text:publishJsPublicationToMavenLocal \
+              :compose:ui:ui-text:publishWasmJsPublicationToMavenLocal \
+              --max-workers=2 \
+              -Dmaven.repo.local="$CORE_TEMP_M2" \
+              -Dorg.gradle.jvmargs="-Xmx6g -XX:+UseParallelGC -Dkotlin.daemon.jvm.options=-Xmx3g,-XX:MaxMetaspaceSize=1g -Dlint.nullness.ignore-deprecated=true -Dorg.gradle.configuration-cache.internal.load-after-store=false" \
+              "-Pjetbrains.publication.version.COMPOSE=${COMPOSE_VERSION}-luta-SNAPSHOT"
+          )
+          python3 scripts/package-core-web.py \
+            --source-repo "$CORE_TEMP_M2" \
+            --source-version "${COMPOSE_VERSION}-luta-SNAPSHOT" \
+            --compose-version "$COMPOSE_VERSION" \
+            --group "$LIB_GROUP" \
+            --version "$LIB_VERSION" \
+            --output-dir "${RUNNER_TEMP}/luta-core-staging" \
+            --install-local
+
+      - name: Cache Playwright Chromium
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ms-playwright-${{ runner.os }}-${{ env.PLAYWRIGHT_VERSION }}
+
+      - name: Install Playwright Core & Chromium
+        run: |
+          mkdir -p "$HOME/.luta/tools/playwright-core-${{ env.PLAYWRIGHT_VERSION }}"
+          npm install --no-audit --no-fund --prefix "$HOME/.luta/tools/playwright-core-${{ env.PLAYWRIGHT_VERSION }}" "playwright-core@${{ env.PLAYWRIGHT_VERSION }}"
+          "$HOME/.luta/tools/playwright-core-${{ env.PLAYWRIGHT_VERSION }}/node_modules/.bin/playwright-core" install chromium --with-deps
+
+      - name: Run Automated JS vs Wasm Parity Gate
+        run: ./gradlew :samples:starter:verifyWebParity :samples:playground:verifyWebParity :tests:web-e2e:verifyWebParity --no-configuration-cache
+
+      - name: Build & Validate Production Wasm Distributions (Safe Default + Zero-Skiko)
+        run: |
+          ./gradlew :samples:starter:wasmJsBrowserDistribution :tests:web-e2e:wasmJsBrowserDistribution --no-configuration-cache
+          SKIKO=$(find samples/starter/build/dist tests/web-e2e/build/dist -name "skiko.wasm")
+          if [ -n "$SKIKO" ]; then
+            echo "Error: skiko.wasm leaked into production distribution: $SKIKO"
+            exit 1
+          fi
+          echo "Verified 0 B skiko.wasm and validateWasmBinary PASS across production distributions"
+
+      - name: Run Web E2E Suite (Playground + Input Matrix + Phase 2 + Prod Wasm Compliance)
+        run: node scripts/verify-web-e2e.mjs --phase2 --prod-wasm
+
+      - name: Upload Web Parity Reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-parity-reports
+          if-no-files-found: warn
+          path: |
+            samples/starter/build/reports/luta/web-parity
+            samples/playground/build/reports/luta/web-parity
+            tests/web-e2e/build/reports/luta/web-parity

@@ -4,6 +4,7 @@ import com.sun.net.httpserver.HttpServer
 import org.gradle.api.DefaultTask
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.Internal
@@ -12,6 +13,7 @@ import org.gradle.process.ExecOperations
 import org.gradle.tooling.GradleConnector
 import org.gradle.tooling.ProjectConnection
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.OutputStream
 import java.net.InetSocketAddress
 import javax.inject.Inject
@@ -50,6 +52,9 @@ abstract class HotRunTargetTask @Inject constructor(
     @get:Internal
     abstract val userViteConfigFile: RegularFileProperty
 
+    @get:Internal
+    abstract val watchedSourceDirs: ListProperty<String>
+
     @get:Input
     abstract val projectName: Property<String>
 
@@ -73,6 +78,9 @@ abstract class HotRunTargetTask @Inject constructor(
         val target = targetName.get()
         val activeReloadMode = reloadMode.get()
         val enableHmr = activeReloadMode == ReloadMode.HMR && target.equals("js", ignoreCase = true)
+        if (activeReloadMode == ReloadMode.HMR && !enableHmr) {
+            logger.lifecycle("[luta] In-place JS HMR is unavailable for target '$target'; falling back to full-reload after incremental recompile.")
+        }
         workingDir.mkdirs()
 
         // 1. Resolve entry module file
@@ -219,12 +227,23 @@ abstract class HotRunTargetTask @Inject constructor(
         } else {
             val generatedConfig = workingDir.resolve("vite.config.mjs")
             val srcDir = projectRootDir.get().asFile.resolve("src")
+            val additionalSrcDirs = watchedSourceDirs.orNull.orEmpty()
+                .map { File(it) }
+                .filter { it.absolutePath != srcDir.absolutePath }
+                .distinctBy { it.absolutePath }
+            if (additionalSrcDirs.isNotEmpty()) {
+                logger.lifecycle(
+                    "[luta] Watching Kotlin sources across ${additionalSrcDirs.size + 1} modules: " +
+                        "${srcDir.absolutePath}, ${additionalSrcDirs.joinToString(", ") { it.absolutePath }}"
+                )
+            }
             ViteConfigGenerator.generateViteConfig(
                 outputConfigFile = generatedConfig,
                 projectRootDir = projectRootDir.get().asFile,
                 rootDir = rootDir.get().asFile,
                 outputDir = outDir,
                 srcDir = srcDir,
+                additionalSrcDirs = additionalSrcDirs,
                 compileTaskPath = taskPath,
                 port = allocatedPort,
                 ipcPort = ipcPort,

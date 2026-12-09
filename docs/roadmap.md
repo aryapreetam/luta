@@ -1,22 +1,24 @@
 # Roadmap
 
-## Shipped (`v0.0.1` – `v0.0.2`)
+## Shipped (`v0.0.1` – `v0.0.3`)
 
-- Zero-Skiko `webMain` Compose UI engine (`ui`, `ui-graphics`, `ui-text`) published to Maven Central for `wasmJs` and `js` (Compose Multiplatform `1.10.1`).
-- Native HTML elements (`<div>`, `<span>`, `<button type="button">`, `role="textbox"` + foreground `<input>`/`<textarea>` inside `innerTextField` bounds with `type="password"` masking), inline SVG vector paths, `<linearGradient>` / `<radialGradient>` fills, sRGB `<feColorMatrix>` filters, `<clipPath>` clipping, decoupled elevation shadows, `WebElementView` HTML interop, W3C `FontFace` webfonts, synchronous click dispatch, OS IME & Google Input Tools composition, `Cmd/Ctrl+A/C/X/V/Z` clipboard & drag-selection, scoped native text selection (`user-select: text`), W3C ARIA projection, `DomUriHandler` (`noopener,noreferrer` + scheme filtering), and `data-testid` emission.
-- Gradle plugin (`io.github.aryapreetam.luta:0.0.2`, published on [Gradle Plugin Portal](https://plugins.gradle.org/plugin/io.github.aryapreetam.luta) and Maven Central) with strict web-only scoping, `Engine.DOM` / `Engine.CANVAS` toggle (`luta { engine.set(...) }` and `-Pluta.engine=DOM|CANVAS`), `devServer` DSL (`HMR`, `FULL_RELOAD`, `DISABLED`), Vite 8 tasks, and Gradle Configuration Cache support.
+- **Zero-Skiko `webMain` Compose UI engine (`ui`, `ui-graphics`, `ui-text`):** Published to Maven Central for `wasmJs` and `js` (Compose Multiplatform `1.10.1`, Kotlin `2.3.21`), with `0` edits outside `core/compose/ui/*/src/webMain/`.
+- **Native HTML DOM & Phase 2 CSS Flexbox/Grid:** Geometric `DomLayoutClassifier` mapping container bounds directly to `display: flex` and `display: grid` (`<= 0.1px` `translate3d` fallback), inline SVG paths/gradients/filters, `<clipPath>` scopes, decoupled elevation shadows, `WebElementView` DOM mounting, W3C `FontFace` loading, synchronous click dispatch, `user-select: text`, W3C ARIA projection, `DomUriHandler`, and `data-testid`.
+- **Forms, `autocomplete` & OS/Extension IME:** Foreground `<input>` (`singleLine` / `type="password"` inside `<form data-luta-form="true" novalidate>`) and `<textarea>` controls inside `innerTextField` bounds supporting OS IMEs, Google Input Tools, `Cmd/Ctrl+A/C/X/V/Z`, `DomAutofillManager`, and 36 `ContentType` HTML `autocomplete` tokens.
+- **Gradle Plugin (`0.0.3`) & Production Safety:** Strict web-only scoping, `Engine.DOM` / `Engine.CANVAS` toggle, `Optimization.Safe` (default IEEE 754 + trap-preserving Binaryen policy) vs. `Optimization.Aggressive`, `validateWasmBinary` Node V8 closure/Zero-Skiko gate, automatic `KotlinJsIrLink` cache isolation across version/engine switches, multi-module `hotRunJs` HMR (`Remember` + `SaveableStateRegistry` + transitive `ProjectDependency` watching), `wasmJsViteDistribution`, and `verifyWebParity`.
 
 ---
 
 ## Validation Status
 
-### Real-World Application Verification (`0.0.2`)
-- Validated unmodified multi-module Compose Multiplatform apps including [`compose-material-3-gallery`](https://github.com/aryapreetam/compose-material-3-gallery), [`now-in-cmp`](https://github.com/aryapreetam/now-in-cmp), and [`parikshan` (`multiplatform-showcase`)](https://github.com/aryapreetam/parikshan) with `0 B` `skiko.wasm` and `0` `<canvas>` elements.
+### Automated 3-App Downstream Regression Gate (`0.0.3`)
+- Verified `luta-starter`, `compose-material-3-gallery`, and `now-in-cmp` on `0.0.3` with `0 B` `skiko.wasm`, `0` `<canvas>`, `0` `IrLinkageError`s, and `validateWasmBinary` `PASS`. See [Benchmarks](reference/benchmarks.md) and [Known Limitations](reference/known-limitations.md).
 
-### Phase 2: Native CSS Flexbox, Autofill & Hardening
-- Map standard `Row`, `Column`, and `Box` `MeasurePolicy` trees to native CSS Flexbox (`display: flex`, `flex-direction`, `gap`, `flex: 1 1 0%`) while retaining coordinate placement for custom algorithmic layouts, reducing layout-time DOM reads and enabling fluid browser zoom text reflow.
-- Support native HTML `<form>` submission hooks, explicit `autocomplete` attribute mapping, and Content Security Policy (CSP) verification guides (SRI, strict `script-src` without `unsafe-eval`).
+### Near-Term Web App Completeness (`0.0.4`)
+- Dynamic `LayoutDirection.Rtl` propagation (including `<html dir="rtl">` and RTL drawers), `window.visualViewport` / safe-area `WindowInsets` (`imePadding()`), browser `popstate` -> `BackHandler` wiring, `Tab`/`Shift+Tab` keyboard focus traversal across Compose nodes and `WebElementView`, `Paragraph.web.kt` inline/multiline queries, and Playwright **WebKit + Firefox** CI checks alongside Chromium.
 
-### Phase 3: SSR, Hydration & Sub-100 KiB Initial Shell
-- Render `@Composable` trees to static HTML/CSS strings on JVM/Ktor (`ServerDomComposeOwner`) for sub-100 KiB initial-load payloads with progressive/lazy Wasm hydration (rather than attempting to shrink the monolithic Kotlin stdlib + Compose runtime `.wasm` binary below `100 KiB`), keeping first paint independent of full Wasm initialization.
-- Hydrate existing `[data-luta-node]` DOM trees in the browser by attaching listeners without rebuilding nodes.
+### Upstream Baseline Alignment (`0.1.0`)
+- Rebase `core/` onto Compose Multiplatform `1.13.0` (`Kotlin 2.4.20` KLibs verified across `2.4.20` and `2.5.0` consumer builds, `HtmlElementView` + `FocusGroupNode` wiring, and `KotlinBrowserBundler.NONE` / Build Tools API plugin support).
+
+### Phase 3: `$0` Edge/SSG-First SSR, Hydration & Route Splitting
+- Headless `webMain` `ServerDomComposeOwner` supporting static SSG and Edge/CDN `fetch` workers (`LutaHead`, `rememberSsrData` / `__LUTA_STATE__`, `ClientOnly` boundaries, optional Ktor JVM adapter) with in-place `[data-luta-node]` DOM hydration (`CLS = 0.00`), paired with lean public SSR entrypoints / Vite JS chunk splitting ahead of runtime Wasm module splitting, sub-`1.5 s` `hotRunJs`, and Engine Bundle Pruning toward `< 100 KiB`.

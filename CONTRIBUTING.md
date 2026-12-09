@@ -79,9 +79,9 @@ Upstream `core/buildSrc` hardcodes `org.jetbrains.compose.ui`, includes `org.jet
 
 ### A. Publish Modified `core/` Web Modules
 
-Read the current target version from [gradle.properties](gradle.properties) (`libVersion=0.0.2`) and Compose version from [gradle/libs.versions.toml](gradle/libs.versions.toml) (`compose = "1.10.1"`).
+Read the current target version from [gradle.properties](gradle.properties) (`libVersion=0.0.3`) and Compose version from [gradle/libs.versions.toml](gradle/libs.versions.toml) (`compose = "1.10.1"`).
 
-> **Tip for rapid local iteration:** Pass a `-SNAPSHOT` version (for example `0.0.2-SNAPSHOT`) with `--version` below. When `luta.coreVersion` ends with `-SNAPSHOT`, `luta-plugin` disables Gradle dependency caching (`cacheChangingModulesFor(0, "seconds")`), so rebuilt core artifacts are picked up immediately without `--refresh-dependencies`.
+> **Tip for rapid local iteration:** Pass a `-SNAPSHOT` version (for example `0.0.3-SNAPSHOT`) with `--version` below. When `luta.coreVersion` ends with `-SNAPSHOT`, `luta-plugin` disables Gradle dependency caching (`cacheChangingModulesFor(0, "seconds")`), so rebuilt core artifacts are picked up immediately without `--refresh-dependencies`.
 
 ```bash
 RAW_M2="/tmp/luta-core-raw-m2"
@@ -110,7 +110,7 @@ python3 scripts/package-core-web.py \
   --source-version "1.10.1-luta-SNAPSHOT" \
   --compose-version "1.10.1" \
   --group "io.github.aryapreetam.luta" \
-  --version "0.0.2-SNAPSHOT" \
+  --version "0.0.3-SNAPSHOT" \
   --output-dir "$STAGING" \
   --install-local
 ```
@@ -139,13 +139,13 @@ This publishes:
 
 ```bash
 # Consume local core snapshot (no cache stale issues)
-./gradlew :samples:playground:wasmJsViteDistribution -Pluta.coreVersion=0.0.2-SNAPSHOT
+./gradlew :samples:playground:wasmJsViteDistribution -Pluta.coreVersion=0.0.3-SNAPSHOT
 
 # Or re-resolve an overwritten non-SNAPSHOT local version
 ./gradlew :samples:starter:wasmJsViteDistribution :samples:playground:wasmJsViteDistribution --refresh-dependencies
 
 # Fast hot-reload dev loop (Kotlin/JS + Vite 8)
-./gradlew :samples:playground:hotRunJs -Pluta.coreVersion=0.0.2-SNAPSHOT
+./gradlew :samples:playground:hotRunJs -Pluta.coreVersion=0.0.3-SNAPSHOT
 ```
 
 ### In External Compose Multiplatform Projects
@@ -198,7 +198,7 @@ Then build with optional CLI overrides (no `build.gradle.kts` edits needed):
 
 ```bash
 # Test local core snapshot
-./gradlew wasmJsViteDistribution -Pluta.coreVersion=0.0.2-SNAPSHOT
+./gradlew wasmJsViteDistribution -Pluta.coreVersion=0.0.3-SNAPSHOT
 
 # Compare against upstream Skia Canvas from the same codebase
 ./gradlew wasmJsBrowserDistribution -Pluta.engine=CANVAS
@@ -240,7 +240,7 @@ Releases are automated via [.github/workflows/release.yml](.github/workflows/rel
 1. Ensure `core/` changes are committed and pushed on `core`'s `luta-dom-web` branch (`git submodule status` clean, zero dirty files).
 2. Update `libVersion` in [gradle.properties](gradle.properties).
 3. Update [CHANGELOG.md](CHANGELOG.md), `docs/`, and [README.md](README.md) with the target version and measured verification results.
-4. Commit main repo changes and push a matching `v*` tag (e.g. `git tag v0.0.2 && git push origin main v0.0.2`).
+4. Commit main repo changes and push a matching `v*` tag (e.g. `git tag v0.0.3 && git push origin main v0.0.3`).
 
 ### What `.github/workflows/release.yml` Runs
 
