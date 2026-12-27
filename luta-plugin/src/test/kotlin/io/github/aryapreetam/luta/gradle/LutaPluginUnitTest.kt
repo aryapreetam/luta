@@ -39,6 +39,21 @@ class LutaPluginUnitTest {
     }
 
     @Test
+    fun `LUTA_MODULES substitutes ui, ui-graphics, and ui-skiko while leaving ui-text upstream`() {
+        val expected = setOf(
+            "ui", "ui-wasm-js", "ui-js",
+            "ui-graphics", "ui-graphics-wasm-js", "ui-graphics-js",
+            "ui-skiko", "ui-skiko-wasm-js", "ui-skiko-js"
+        )
+        for (mod in expected) {
+            assertTrue(mod in LutaPlugin.LUTA_MODULES, "Expected '$mod' in LUTA_MODULES")
+        }
+        for (untouched in setOf("ui-text", "ui-text-wasm-js", "ui-text-js")) {
+            assertFalse(untouched in LutaPlugin.LUTA_MODULES, "Expected '$untouched' to stay upstream")
+        }
+    }
+
+    @Test
     fun `generateIndexHtml gates HMR script on enableHmr`() {
         val tempDir = Files.createTempDirectory("luta-html-test").toFile()
         try {
@@ -251,7 +266,7 @@ class LutaPluginUnitTest {
             helperTestFile.writeText(
                 """
                 import assert from 'node:assert/strict';
-                import { encodePngRgba, decodePng, diffPngBuffers, normalizeComputedStyle, compareSnapshots } from '$runnerUrl';
+                import { encodePngRgba, decodePng, diffPngBuffers, normalizeComputedStyle, compareSnapshots, isSkikoRuntimeUrl } from '$runnerUrl';
 
                 const w = 4, h = 4;
                 const rgbaA = new Uint8Array(w * h * 4).fill(255);
@@ -289,6 +304,10 @@ class LutaPluginUnitTest {
                   0.1
                 );
                 assert.equal(treeResult.mismatches.length, 0);
+                assert.equal(isSkikoRuntimeUrl('http://127.0.0.1:8080/skiko.wasm'), true);
+                assert.equal(isSkikoRuntimeUrl('http://127.0.0.1:8080/skiko.mjs'), true);
+                assert.equal(isSkikoRuntimeUrl('http://127.0.0.1:8080/org.jetbrains.skiko-skiko.mjs'), true);
+                assert.equal(isSkikoRuntimeUrl('http://127.0.0.1:8080/compose-multiplatform-core-compose-ui-ui-skiko.mjs'), false);
                 console.log('NODE_HELPERS_OK');
                 """.trimIndent() + "\n"
             )
@@ -351,7 +370,11 @@ class LutaPluginUnitTest {
         }
     }
 
-    private fun buildMinimalWasmBytes(importModule: String, importField: String): ByteArray {
+    private fun buildMinimalWasmBytes(
+        importModule: String,
+        importField: String,
+        exportMemory: Boolean = true
+    ): ByteArray {
         fun lenPrefixed(s: String): ByteArray {
             val utf8 = s.encodeToByteArray()
             return byteArrayOf(utf8.size.toByte()) + utf8
@@ -361,14 +384,22 @@ class LutaPluginUnitTest {
         val importPayload = byteArrayOf(0x01) + lenPrefixed(importModule) + lenPrefixed(importField) + byteArrayOf(0x00, 0x00)
         val importSec = byteArrayOf(0x02, importPayload.size.toByte()) + importPayload
         val funcSec = byteArrayOf(0x03, 0x02, 0x01, 0x00)
-        val memSec = byteArrayOf(0x05, 0x03, 0x01, 0x00, 0x01)
-        val expSec = byteArrayOf(
-            0x07, 0x13, 0x02,
-            0x06, 'm'.code.toByte(), 'e'.code.toByte(), 'm'.code.toByte(), 'o'.code.toByte(), 'r'.code.toByte(), 'y'.code.toByte(),
-            0x02, 0x00,
-            0x06, '_'.code.toByte(), 's'.code.toByte(), 't'.code.toByte(), 'a'.code.toByte(), 'r'.code.toByte(), 't'.code.toByte(),
-            0x00, 0x01
-        )
+        val memSec = if (exportMemory) byteArrayOf(0x05, 0x03, 0x01, 0x00, 0x01) else byteArrayOf()
+        val expSec = if (exportMemory) {
+            byteArrayOf(
+                0x07, 0x13, 0x02,
+                0x06, 'm'.code.toByte(), 'e'.code.toByte(), 'm'.code.toByte(), 'o'.code.toByte(), 'r'.code.toByte(), 'y'.code.toByte(),
+                0x02, 0x00,
+                0x06, '_'.code.toByte(), 's'.code.toByte(), 't'.code.toByte(), 'a'.code.toByte(), 'r'.code.toByte(), 't'.code.toByte(),
+                0x00, 0x01
+            )
+        } else {
+            byteArrayOf(
+                0x07, 0x0A, 0x01,
+                0x06, '_'.code.toByte(), 's'.code.toByte(), 't'.code.toByte(), 'a'.code.toByte(), 'r'.code.toByte(), 't'.code.toByte(),
+                0x00, 0x01
+            )
+        }
         val codeSec = byteArrayOf(0x0A, 0x06, 0x01, 0x04, 0x00, 0x10, 0x00, 0x0B)
         return header + typeSec + importSec + funcSec + memSec + expSec + codeSec
     }
@@ -477,6 +508,20 @@ class LutaPluginUnitTest {
             val (jsCodeSkikoCode, jsCodeSkikoOut) = runValidator(jsCodeSkikoDir, tempDir.resolve("jscode-skiko-report.json"))
             assertTrue(jsCodeSkikoCode != 0, "Expected failure for non-allowlisted js_code skiko import")
             assertTrue(jsCodeSkikoOut.contains("Forbidden Skiko import"), "Unexpected output: $jsCodeSkikoOut")
+
+            // 6. Pure WasmGC module exporting only _start (no linear memory export, Kotlin 2.4+) -> PASS
+            val noMemDir = tempDir.resolve("no-mem").apply { mkdirs() }
+            noMemDir.resolve("app.wasm").writeBytes(buildMinimalWasmBytes("js_code", "ping", exportMemory = false))
+            noMemDir.resolve("app.import-object.mjs").writeText(
+                "export const importObject = { js_code: { ping: () => {} } };\n"
+            )
+            val noMemReport = tempDir.resolve("no-mem-report.json")
+            val (noMemCode, noMemOut) = runValidator(noMemDir, noMemReport)
+            assertTrue(noMemCode == 0, "Expected PASS for WasmGC module without memory export: $noMemOut")
+            val noMemReportText = noMemReport.readText()
+            assertTrue(noMemReportText.contains(""""status": "PASS""""))
+            assertTrue(noMemReportText.contains(""""hasMemoryExport": false"""))
+            assertTrue(noMemReportText.contains(""""hasStartExport": true"""))
         } finally {
             tempDir.deleteRecursively()
         }

@@ -45,7 +45,7 @@ internal object KmpTargetWiring {
 
     fun enableDevIrBuildCache(project: Project) {
         project.tasks.withType(KotlinJsIrLink::class.java).configureEach {
-            if (name.contains("DevelopmentExecutable", ignoreCase = true)) {
+            if (name.contains("DevelopmentExecutable", ignoreCase = true) && !name.contains("Wasm", ignoreCase = true)) {
                 compilerOptions {
                     if (!freeCompilerArgs.get().contains("-Xir-build-cache")) {
                         freeCompilerArgs.add("-Xir-build-cache")
@@ -77,26 +77,42 @@ internal object KmpTargetWiring {
         }
     }
 
-    private val UNSAFE_BINARYEN_FLAGS = setOf(
-        "--fast-math",
-        "-ffm",
-        "--traps-never-happen",
-        "-tnh"
+    private val SAFE_COMMON_BINARYEN_ARGS = listOf(
+        "--enable-gc",
+        "--enable-reference-types",
+        "--enable-exception-handling",
+        "--enable-bulk-memory",
+        "--enable-stack-switching",
+        "--enable-multivalue",
+        "--enable-nontrapping-float-to-int",
+        "--no-inline=kotlin.wasm.internal.throwValue",
+        "--no-inline=kotlin.wasm.internal.getKotlinException",
+        "--no-inline=kotlin.wasm.internal.jsToKotlinStringAdapter",
+        "--inline-functions-with-loops"
+    )
+
+    private val SAFE_SINGLE_MODULE_BINARYEN_ARGS = SAFE_COMMON_BINARYEN_ARGS + listOf(
+        "--closed-world",
+        "--type-ssa",
+        "-O3", "-O3", "--gufa", "-O3", "--type-merging", "-O3", "-Oz"
+    )
+
+    private val SAFE_MULTIMODULE_BINARYEN_ARGS = SAFE_COMMON_BINARYEN_ARGS + listOf(
+        "-O3", "-O3", "-O3"
     )
 
     fun configureBinaryenOptimization(project: Project, optimization: Optimization) {
         project.tasks.withType(BinaryenExec::class.java).configureEach {
             when (optimization) {
                 Optimization.Safe -> {
-                    binaryenArgs.removeAll(UNSAFE_BINARYEN_FLAGS)
+                    val safeArgsProvider = inputFiles.elements.map { files ->
+                        if (files.size <= 1) SAFE_SINGLE_MODULE_BINARYEN_ARGS
+                        else SAFE_MULTIMODULE_BINARYEN_ARGS
+                    }
+                    binaryenArguments.set(safeArgsProvider)
                 }
                 Optimization.Aggressive -> {
-                    if (!binaryenArgs.contains("--strip-producers")) {
-                        binaryenArgs.add("--strip-producers")
-                    }
-                    if (!binaryenArgs.contains("--converge")) {
-                        binaryenArgs.add("--converge")
-                    }
+                    binaryenArguments.addAll("--strip-producers", "--converge")
                 }
             }
         }

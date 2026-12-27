@@ -78,7 +78,7 @@ class LutaPlugin : Plugin<Project> {
         val LUTA_MODULES = setOf(
             "ui", "ui-wasm-js", "ui-js",
             "ui-graphics", "ui-graphics-wasm-js", "ui-graphics-js",
-            "ui-text", "ui-text-wasm-js", "ui-text-js"
+            "ui-skiko", "ui-skiko-wasm-js", "ui-skiko-js"
         )
 
         val SKIKO_STALE_FILENAMES = listOf(
@@ -310,8 +310,10 @@ class LutaPlugin : Plugin<Project> {
                 }
             }
 
-            // Disable Compose's Skiko Wasm runtime unpacking task when Engine.DOM is active
-            project.tasks.matching { it.name == "unpackSkikoWasmRuntime" }.configureEach {
+            // Disable Compose's Skiko runtime unpacking tasks when Engine.DOM is active
+            project.tasks.matching {
+                it.name == "unpackSkikoWasmRuntime" || it.name.startsWith("unpackSkikoRuntimeFor")
+            }.configureEach {
                 onlyIf { false }
             }
 

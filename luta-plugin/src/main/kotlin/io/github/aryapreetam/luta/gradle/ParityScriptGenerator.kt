@@ -977,6 +977,26 @@ function buildHtmlReport(summary) {
 </html>`;
 }
 
+export function isSkikoRuntimeUrl(url) {
+  let pathname = String(url || '');
+  try {
+    pathname = new URL(pathname, 'http://127.0.0.1').pathname;
+  } catch (_) {}
+  const base = path.posix.basename(pathname).toLowerCase();
+  if (
+    base === 'skiko.wasm' ||
+    base === 'skiko.mjs' ||
+    base === 'skikod8.mjs' ||
+    base === 'js-reexport-symbols.mjs'
+  ) {
+    return true;
+  }
+  if (/(?:^|[-/])ui-skiko(?:[-.]|$)/.test(base)) {
+    return false;
+  }
+  return /skiko/.test(base) || /\/org\.jetbrains\.skiko\//i.test(pathname);
+}
+
 async function inspectTarget(browser, targetUrl, config, label) {
   const context = await browser.newContext({
     viewport: {
@@ -998,7 +1018,7 @@ async function inspectTarget(browser, targetUrl, config, label) {
     }
   });
   page.on('request', (req) => {
-    if (/skiko/i.test(req.url())) {
+    if (isSkikoRuntimeUrl(req.url())) {
       skikoRequests.push(req.url());
     }
   });

@@ -49,6 +49,26 @@ const EXCLUDED_RESOURCES = new Set([
   'index.html',
 ]);
 
+function isSkikoRuntimeUrl(url) {
+  let pathname = String(url || '');
+  try {
+    pathname = new URL(pathname, 'http://127.0.0.1').pathname;
+  } catch (_) {}
+  const base = path.posix.basename(pathname).toLowerCase();
+  if (
+    base === 'skiko.wasm' ||
+    base === 'skiko.mjs' ||
+    base === 'skikod8.mjs' ||
+    base === 'js-reexport-symbols.mjs'
+  ) {
+    return true;
+  }
+  if (/(?:^|[-/])ui-skiko(?:[-.]|$)/.test(base)) {
+    return false;
+  }
+  return /skiko/.test(base) || /\/org\.jetbrains\.skiko\//i.test(pathname);
+}
+
 function loadPlaywright() {
   const home = os.homedir();
   const candidates = [
@@ -264,7 +284,7 @@ async function openTargetPage(browser, url) {
 
   page.on('pageerror', (err) => pageErrors.push(err.message || String(err)));
   page.on('request', (req) => {
-    if (/skiko/i.test(req.url())) skikoRequests.push(req.url());
+    if (isSkikoRuntimeUrl(req.url())) skikoRequests.push(req.url());
   });
 
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
@@ -730,7 +750,7 @@ async function runPhase2StarterAndCspSuite(browser, target) {
     const skikoRequests = [];
     page.on('pageerror', (err) => pageErrors.push(err.message || String(err)));
     page.on('request', (req) => {
-      if (/skiko/i.test(req.url())) skikoRequests.push(req.url());
+      if (isSkikoRuntimeUrl(req.url())) skikoRequests.push(req.url());
     });
 
     await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
@@ -769,7 +789,7 @@ async function runProdWasmComplianceSuite(browser, expectedCompliance) {
     );
   }
   const distFiles = fs.readdirSync(distDir);
-  const skikoMatches = distFiles.filter((f) => /skiko/i.test(f));
+  const skikoMatches = distFiles.filter((f) => isSkikoRuntimeUrl(f));
   assert.deepEqual(skikoMatches, [], `Unexpected Skiko artifacts in production dist: ${skikoMatches.join(', ')}`);
 
   const server = http.createServer((req, res) => {

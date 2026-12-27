@@ -57,7 +57,7 @@ Runs Luta local snapshot/plugin verification across external consumer apps witho
 Options:
   --list                     List configured apps, paths, init-scripts, and tasks, then exit 0
   --app <name>               Filter to specific app(s); repeatable or comma-separated
-  --core-version <ver>       Target Luta core artifact version (default: 0.0.3-SNAPSHOT)
+  --core-version <ver>       Target Luta core artifact version (default: libVersion from gradle.properties)
   --workspace-dir <path>     Parent workspace containing repos (default: ${DEFAULT_WORKSPACE})
   --publish                  Run scripts/publish-local-snapshot.sh --version <ver> first
   --skip-parity              Skip verifyWebParity on dual-target apps
@@ -70,7 +70,7 @@ function parseArgs(argv) {
   const opts = {
     list: false,
     apps: [],
-    coreVersion: '0.0.3-SNAPSHOT',
+    coreVersion: readPluginVersion(),
     workspaceDir: DEFAULT_WORKSPACE,
     publish: false,
     skipParity: false,
@@ -238,6 +238,26 @@ function safeResolve(baseDir, reqPath) {
   return resolved;
 }
 
+function isSkikoRuntimeUrl(url) {
+  let pathname = String(url || '');
+  try {
+    pathname = new URL(pathname, 'http://127.0.0.1').pathname;
+  } catch (_) {}
+  const base = path.posix.basename(pathname).toLowerCase();
+  if (
+    base === 'skiko.wasm' ||
+    base === 'skiko.mjs' ||
+    base === 'skikod8.mjs' ||
+    base === 'js-reexport-symbols.mjs'
+  ) {
+    return true;
+  }
+  if (/(?:^|[-/])ui-skiko(?:[-.]|$)/.test(base)) {
+    return false;
+  }
+  return /skiko/.test(base) || /\/org\.jetbrains\.skiko\//i.test(pathname);
+}
+
 async function smokeRenderDist(browser, distDir, screenshotPath) {
   const server = http.createServer((req, res) => {
     const pathname = decodeURIComponent(new URL(req.url || '/', 'http://127.0.0.1').pathname);
@@ -280,7 +300,7 @@ async function smokeRenderDist(browser, distDir, screenshotPath) {
       }
     });
     page.on('request', (req) => {
-      if (/skiko/i.test(req.url())) skikoRequests.push(req.url());
+      if (isSkikoRuntimeUrl(req.url())) skikoRequests.push(req.url());
     });
 
     await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });

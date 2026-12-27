@@ -16,7 +16,8 @@ read_toml_version() {
 
 LIB_GROUP="$(read_gradle_prop libGroup)"
 COMPOSE_VERSION="$(read_toml_version compose)"
-TARGET_VERSION="0.0.3-SNAPSHOT"
+TARGET_VERSION="$(read_gradle_prop libVersion || true)"
+TARGET_VERSION="${TARGET_VERSION:-0.1.0-SNAPSHOT}"
 SKIP_CORE=0
 SKIP_PLUGIN=0
 
@@ -28,7 +29,7 @@ Publishes local core/ web engine artifacts (9 Maven artifacts under ~/.m2/reposi
 and local luta-plugin to mavenLocal() for zero-edit downstream app regression testing.
 
 Options:
-  --version <ver>          Target Maven version (default: 0.0.3-SNAPSHOT)
+  --version <ver>          Target Maven version (default: from gradle.properties -> ${TARGET_VERSION})
   --compose-version <ver>  Upstream Compose version (default: from gradle/libs.versions.toml -> ${COMPOSE_VERSION})
   --skip-core              Skip building/packaging core/ artifacts
   --skip-plugin            Skip publishing luta-plugin to mavenLocal()
@@ -78,16 +79,23 @@ if [[ "$SKIP_CORE" -eq 0 ]]; then
   echo "[luta-publish] Building core/ web modules ($SOURCE_SNAPSHOT) into $CORE_TEMP_M2..."
   (
     cd "$REPO_ROOT/core"
-    ./gradlew \
+    if [[ -z "${ANDROIDX_JDK21:-}" && -d "/Users/preetam/Library/Java/JavaVirtualMachines/jbr-21.0.5/Contents/Home" ]]; then
+      export ANDROIDX_JDK21="/Users/preetam/Library/Java/JavaVirtualMachines/jbr-21.0.5/Contents/Home"
+      export JAVA_HOME="$ANDROIDX_JDK21"
+    fi
+    env -u PROJECT_PREFIX ./gradlew \
       :compose:ui:ui:publishJsPublicationToMavenLocal \
       :compose:ui:ui:publishWasmJsPublicationToMavenLocal \
       :compose:ui:ui-graphics:publishJsPublicationToMavenLocal \
       :compose:ui:ui-graphics:publishWasmJsPublicationToMavenLocal \
-      :compose:ui:ui-text:publishJsPublicationToMavenLocal \
-      :compose:ui:ui-text:publishWasmJsPublicationToMavenLocal \
+      :compose:ui:ui-skiko:publishJsPublicationToMavenLocal \
+      :compose:ui:ui-skiko:publishWasmJsPublicationToMavenLocal \
+      -Pcompose.platforms=web \
+      --no-configure-on-demand \
       --max-workers=2 \
+      --no-configuration-cache \
       -Dmaven.repo.local="$CORE_TEMP_M2" \
-      "-Dorg.gradle.jvmargs=-Xmx6g -XX:+UseParallelGC -Dkotlin.daemon.jvm.options=-Xmx3g,-XX:MaxMetaspaceSize=1g -Dlint.nullness.ignore-deprecated=true -Dorg.gradle.configuration-cache.internal.load-after-store=false" \
+      "-Dorg.gradle.jvmargs=-Xmx6g -XX:+UseParallelGC -Dkotlin.daemon.jvm.options=-Xmx3g,-XX:MaxMetaspaceSize=1g -Dlint.nullness.ignore-deprecated=true -Dfile.encoding=UTF-8" \
       "-Pjetbrains.publication.version.COMPOSE=${SOURCE_SNAPSHOT}"
   )
 

@@ -31,22 +31,24 @@ dependencyResolutionManagement {
         mavenLocal()
     }
 
-    val cmpProfile = providers.gradleProperty("cmpProfile").orNull ?: "1.10"
+    val cmpProfile = providers.gradleProperty("cmpProfile").orNull ?: "1.13"
     versionCatalogs {
         create("libs") {
-            if (cmpProfile != "1.10") {
-                val engine = providers.gradleProperty("luta.engine").orNull?.trim()?.uppercase()
-                if (engine != "CANVAS") {
-                    error("cmpProfile='$cmpProfile' is only supported with -Pluta.engine=CANVAS (Luta 0.0.3 web core targets CMP 1.10.1).")
-                }
-            }
             when (cmpProfile) {
-                "1.10" -> Unit
-                "1.13" -> {
+                "1.13" -> Unit
+                "1.13-k25" -> {
                     version("kotlin", "2.5.0")
                     version("compose", "1.13.0")
                 }
-                else -> error("Invalid cmpProfile '$cmpProfile'. Supported values: '1.10', '1.13'.")
+                "1.10" -> {
+                    val engine = providers.gradleProperty("luta.engine").orNull?.trim()?.uppercase()
+                    if (engine != "CANVAS") {
+                        error("cmpProfile='$cmpProfile' is only supported with -Pluta.engine=CANVAS (Luta 0.1.0 web core targets CMP 1.13.0).")
+                    }
+                    version("kotlin", "2.3.21")
+                    version("compose", "1.10.1")
+                }
+                else -> error("Invalid cmpProfile '$cmpProfile'. Supported values: '1.13', '1.13-k25', '1.10'.")
             }
 
             val kotlinOverride = providers.gradleProperty("kotlinVersion").orNull

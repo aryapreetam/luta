@@ -74,29 +74,33 @@ jobs:
           SIGNING_KEY_ID: ${{ secrets.SIGNING_KEY_ID }}
           SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
         run: |
-          if [ -n "${ANDROID_HOME:-}" ] && [ ! -d "$ANDROID_HOME/platforms/android-33" ]; then
-            echo "Installing Android SDK platform android-33 required by compose-multiplatform-core..."
-            (set +o pipefail; yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-33" >/dev/null)
+          if [ -n "${ANDROID_HOME:-}" ] && [ ! -d "$ANDROID_HOME/platforms/android-34" ]; then
+            echo "Installing Android SDK platform android-34 required by compose-multiplatform-core..."
+            (set +o pipefail; yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" >/dev/null)
           fi
           CORE_TEMP_M2="${RUNNER_TEMP}/luta-core-raw-m2"
           mkdir -p "$CORE_TEMP_M2"
           (
             cd core
-            ./gradlew \
+            export ANDROIDX_JDK21="${ANDROIDX_JDK21:-$JAVA_HOME}"
+            env -u PROJECT_PREFIX ./gradlew \
               :compose:ui:ui:publishJsPublicationToMavenLocal \
               :compose:ui:ui:publishWasmJsPublicationToMavenLocal \
               :compose:ui:ui-graphics:publishJsPublicationToMavenLocal \
               :compose:ui:ui-graphics:publishWasmJsPublicationToMavenLocal \
-              :compose:ui:ui-text:publishJsPublicationToMavenLocal \
-              :compose:ui:ui-text:publishWasmJsPublicationToMavenLocal \
+              :compose:ui:ui-skiko:publishJsPublicationToMavenLocal \
+              :compose:ui:ui-skiko:publishWasmJsPublicationToMavenLocal \
+              -Pcompose.platforms=web \
+              --no-configure-on-demand \
               --max-workers=2 \
+              --no-configuration-cache \
               -Dmaven.repo.local="$CORE_TEMP_M2" \
-              -Dorg.gradle.jvmargs="-Xmx6g -XX:+UseParallelGC -Dkotlin.daemon.jvm.options=-Xmx3g,-XX:MaxMetaspaceSize=1g -Dlint.nullness.ignore-deprecated=true -Dorg.gradle.configuration-cache.internal.load-after-store=false" \
-              -Pjetbrains.publication.version.COMPOSE=1.10.1-luta-SNAPSHOT
+              -Dorg.gradle.jvmargs="-Xmx6g -XX:+UseParallelGC -Dkotlin.daemon.jvm.options=-Xmx3g,-XX:MaxMetaspaceSize=1g -Dlint.nullness.ignore-deprecated=true -Dfile.encoding=UTF-8" \
+              -Pjetbrains.publication.version.COMPOSE="${{ steps.meta.outputs.compose_version }}-luta-SNAPSHOT"
           )
           python3 scripts/package-core-web.py \
             --source-repo "$CORE_TEMP_M2" \
-            --source-version "1.10.1-luta-SNAPSHOT" \
+            --source-version "${{ steps.meta.outputs.compose_version }}-luta-SNAPSHOT" \
             --compose-version "${{ steps.meta.outputs.compose_version }}" \
             --group "${{ steps.meta.outputs.group }}" \
             --version "${{ steps.meta.outputs.version }}" \

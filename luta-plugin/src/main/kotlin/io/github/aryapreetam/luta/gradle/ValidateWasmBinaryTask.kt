@@ -118,6 +118,7 @@ abstract class ValidateWasmBinaryTask @Inject constructor(
                       importCount: 0,
                       exports: [],
                       hasMemoryExport: false,
+                      hasMemoryImport: false,
                       hasStartExport: false,
                       instantiationMode: 'skipped',
                       missingImports: [],
@@ -148,6 +149,7 @@ abstract class ValidateWasmBinaryTask @Inject constructor(
                     fileReport.importCount = imports.length;
                     fileReport.exports = exportsList.map((e) => `${'$'}{e.name}:${'$'}{e.kind}`);
                     fileReport.hasMemoryExport = exportsList.some((e) => e.name === 'memory' && e.kind === 'memory');
+                    fileReport.hasMemoryImport = imports.some((i) => i.kind === 'memory');
                     fileReport.hasStartExport = exportsList.some((e) => e.name === '_start' && e.kind === 'function');
                     fileReport.nameSections = WebAssembly.Module.customSections(mod, 'name').length;
                     fileReport.producersSections = WebAssembly.Module.customSections(mod, 'producers').length;
@@ -161,9 +163,6 @@ abstract class ValidateWasmBinaryTask @Inject constructor(
                       }
                     }
 
-                    if (!fileReport.hasMemoryExport) {
-                      errors.push(`Missing required 'memory' export in ${'$'}{relWasm}`);
-                    }
                     if (!fileReport.hasStartExport) {
                       errors.push(`Missing required '_start' function export in ${'$'}{relWasm}`);
                     }

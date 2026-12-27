@@ -589,7 +589,7 @@ class LutaPluginFunctionalTest {
 
             tasks.register("verifyOptimization") {
                 val argsProvider = tasks.named("compileProductionExecutableKotlinWasmJsOptimize", BinaryenExec::class.java)
-                    .map { it.binaryenArgs.toList() }
+                    .map { it.binaryenArguments.get().toList() }
                 val hasValidate = tasks.names.contains("validateWasmBinary")
                 val distDeps = tasks.named("wasmJsBrowserDistribution").map { t ->
                     t.taskDependencies.getDependencies(t).map { it.name }
@@ -725,6 +725,90 @@ class LutaPluginFunctionalTest {
                 .build()
             assertTrue(canvasRes.output.contains("lutaEngine=CANVAS"))
             assertTrue(canvasRes.output.contains("lutaCacheStamp=CANVAS"))
+        }
+    }
+
+    @Test
+    fun `Real multi-target KMP project keeps iosArm64 untouched while substituting ui-skiko and preserving ui-text on web`() {
+        withTestProject(
+            """
+            import io.github.aryapreetam.luta.gradle.LutaPlugin
+            import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
+
+            plugins {
+                kotlin("multiplatform")
+                id("io.github.aryapreetam.luta")
+            }
+
+            repositories {
+                mavenCentral()
+            }
+
+            kotlin {
+                jvm()
+                iosArm64()
+                @OptIn(ExperimentalWasmDsl::class)
+                wasmJs {
+                    browser()
+                    binaries.executable()
+                }
+                js {
+                    browser()
+                    binaries.executable()
+                }
+            }
+
+            tasks.register("verifyIosAndModules") {
+                val iosConfigsExclude = configurations.matching { it.name.startsWith("iosArm64") }.let { cfgs ->
+                    providers.provider {
+                        cfgs.any { cfg -> cfg.excludeRules.any { it.group == "org.jetbrains.skiko" } }
+                    }
+                }
+                val iosCompileExcludes = configurations.named("iosArm64CompileKlibraries").map { cfg ->
+                    cfg.excludeRules.any { it.group == "org.jetbrains.skiko" }
+                }
+                val wasmExcludes = configurations.named("wasmJsCompileClasspath").map { cfg ->
+                    cfg.excludeRules.any { it.group == "org.jetbrains.skiko" }
+                }
+                val jsExcludes = configurations.named("jsCompileClasspath").map { cfg ->
+                    cfg.excludeRules.any { it.group == "org.jetbrains.skiko" }
+                }
+                val hasUiSkiko = providers.provider {
+                    setOf("ui-skiko", "ui-skiko-wasm-js", "ui-skiko-js").all { it in LutaPlugin.LUTA_MODULES }
+                }
+                val hasUiText = providers.provider {
+                    setOf("ui-text", "ui-text-wasm-js", "ui-text-js").any { it in LutaPlugin.LUTA_MODULES }
+                }
+                doLast {
+                    println("IOS_ARM64_EXCLUDES=" + (iosConfigsExclude.get() || iosCompileExcludes.get()))
+                    println("WASM_EXCLUDES=" + wasmExcludes.get())
+                    println("JS_EXCLUDES=" + jsExcludes.get())
+                    println("LUTA_HAS_UI_SKIKO=" + hasUiSkiko.get())
+                    println("LUTA_HAS_UI_TEXT=" + hasUiText.get())
+                }
+            }
+            """
+        ) { projectDir ->
+            val first = GradleRunner.create()
+                .withProjectDir(projectDir)
+                .withPluginClasspath()
+                .withArguments("verifyIosAndModules", "--configuration-cache")
+                .build()
+
+            assertTrue(first.output.contains("IOS_ARM64_EXCLUDES=false"), first.output)
+            assertTrue(first.output.contains("WASM_EXCLUDES=true"), first.output)
+            assertTrue(first.output.contains("JS_EXCLUDES=true"), first.output)
+            assertTrue(first.output.contains("LUTA_HAS_UI_SKIKO=true"), first.output)
+            assertTrue(first.output.contains("LUTA_HAS_UI_TEXT=false"), first.output)
+
+            val second = GradleRunner.create()
+                .withProjectDir(projectDir)
+                .withPluginClasspath()
+                .withArguments("verifyIosAndModules", "--configuration-cache")
+                .build()
+
+            assertTrue(second.output.contains("Configuration cache entry reused"), second.output)
+            assertTrue(second.output.contains("IOS_ARM64_EXCLUDES=false"), second.output)
         }
     }
 }
