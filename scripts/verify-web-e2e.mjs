@@ -13,6 +13,33 @@ const PHASE2 = process.argv.includes('--phase2');
 const PROD_WASM = process.argv.includes('--prod-wasm');
 const EXPECTED_COMPLIANCE_SHA256 = 'a03179b9264e45e6f04bbcfe549d116069720b885574c385a887af9be9980627';
 
+function parseBrowsersArg(argv) {
+  const allowed = new Set(['chromium', 'webkit', 'firefox']);
+  let raw = null;
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '--browsers' && i + 1 < argv.length) {
+      raw = argv[i + 1];
+      i++;
+    } else if (arg.startsWith('--browsers=')) {
+      raw = arg.slice('--browsers='.length);
+    }
+  }
+  if (!raw) return ['chromium'];
+  const list = raw.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+  if (list.length === 0) {
+    throw new Error('Invalid --browsers value: expected comma-separated list of chromium,webkit,firefox');
+  }
+  for (const name of list) {
+    if (!allowed.has(name)) {
+      throw new Error(`Unsupported browser "${name}" in --browsers. Allowed: chromium, webkit, firefox`);
+    }
+  }
+  return list;
+}
+
+const BROWSERS = parseBrowsersArg(process.argv.slice(2));
+
 const STRICT_CSP = [
   "default-src 'self'",
   "script-src 'self' 'wasm-unsafe-eval'",
@@ -182,6 +209,19 @@ async function launchChromium(chromium) {
   }
 }
 
+async function launchBrowser(pw, browserName) {
+  if (browserName === 'chromium') {
+    return launchChromium(pw.chromium);
+  }
+  if (browserName === 'firefox') {
+    return pw.firefox.launch({ headless: true });
+  }
+  if (browserName === 'webkit') {
+    return pw.webkit.launch({ headless: true });
+  }
+  throw new Error(`Unsupported browser: ${browserName}`);
+}
+
 function resolveEntryFile(outDir, moduleSlug) {
   if (!fs.existsSync(outDir)) {
     throw new Error(
@@ -280,9 +320,15 @@ async function openTargetPage(browser, url) {
   });
   const page = await context.newPage();
   const pageErrors = [];
+  const consoleWarnings = [];
   const skikoRequests = [];
 
   page.on('pageerror', (err) => pageErrors.push(err.message || String(err)));
+  page.on('console', (msg) => {
+    if (msg.type() === 'warning') {
+      consoleWarnings.push(msg.text());
+    }
+  });
   page.on('request', (req) => {
     if (isSkikoRuntimeUrl(req.url())) skikoRequests.push(req.url());
   });
@@ -315,14 +361,15 @@ async function openTargetPage(browser, url) {
   assert.equal(canvasCount, 0, `Expected 0 <canvas> elements, found ${canvasCount}`);
   assert.deepEqual(skikoRequests, [], `Expected 0 skiko requests, got ${skikoRequests.join(', ')}`);
 
-  return { context, page, pageErrors };
+  return { context, page, pageErrors, consoleWarnings };
 }
 
 async function clickByTestId(page, testId) {
   const loc = page.locator(`[data-testid="${testId}"]`).first();
   await loc.waitFor({ state: 'attached', timeout: 10000 });
   const viewport = page.viewportSize() || { width: 1280, height: 800 };
-  for (let attempt = 0; attempt < 15; attempt++) {
+  let scrolled = false;
+  for (let attempt = 0; attempt < 30; attempt++) {
     const box = await loc.boundingBox();
     if (box && box.y >= 16 && box.y + box.height <= viewport.height - 16) {
       break;
@@ -334,7 +381,27 @@ async function clickByTestId(page, testId) {
         : Math.min(500, box.y + box.height - viewport.height + 120);
     await page.mouse.move(viewport.width / 2, viewport.height / 2);
     await page.mouse.wheel(0, deltaY);
+    scrolled = true;
     await page.waitForTimeout(60);
+  }
+  if (scrolled) {
+    // Wait for Compose MouseWheelScrollingLogic animation to settle so pointerdown is not consumed cancelling scroll.
+    await page.evaluate(async (id) => {
+      let last = '';
+      let stable = 0;
+      const deadline = performance.now() + 800;
+      while (performance.now() < deadline && stable < 5) {
+        await new Promise((r) => requestAnimationFrame(r));
+        const r = document.querySelector(`[data-testid="${id}"]`)?.getBoundingClientRect();
+        const sig = r ? `${r.x.toFixed(1)},${r.y.toFixed(1)}` : '';
+        if (sig && sig === last) {
+          stable++;
+        } else {
+          stable = 0;
+          last = sig;
+        }
+      }
+    }, testId);
   }
   await loc.waitFor({ state: 'visible', timeout: 5000 });
   const box = await loc.boundingBox();
@@ -370,7 +437,7 @@ async function waitForText(page, testId, predicate, description) {
   assert.fail(`Timed out waiting for [data-testid="${testId}"] (${description}). Last text: ${JSON.stringify(lastText)}`);
 }
 
-async function runPlaygroundSuite(browser, target) {
+async function runPlaygroundSuite(browser, target, browserName) {
   const outDir = path.join(REPO_ROOT, 'samples', 'playground', 'build', 'compileSync', target, 'main', 'developmentExecutable', 'kotlin');
   const resourcesDir = path.join(REPO_ROOT, 'samples', 'playground', 'src', 'wasmJsMain', 'resources');
   const processedResourcesDir = path.join(REPO_ROOT, 'samples', 'playground', 'build', 'processedResources', target, 'main');
@@ -507,7 +574,7 @@ async function runPlaygroundSuite(browser, target) {
     }
 
     assert.deepEqual(pageErrors, [], `Expected 0 pageerrors, got: ${pageErrors.join(' | ')}`);
-    console.log(`[luta-e2e] PASS Suite A (:samples:playground, ${target})`);
+    console.log(`[luta-e2e] PASS Suite A (:samples:playground, ${browserName}/${target})`);
   } finally {
     if (ctx) await ctx.close().catch(() => {});
     try { server.closeAllConnections?.(); } catch (_) {}
@@ -515,7 +582,7 @@ async function runPlaygroundSuite(browser, target) {
   }
 }
 
-async function runInputMatrixSuite(browser, target) {
+async function runInputMatrixSuite(browser, target, browserName) {
   const outDir = path.join(REPO_ROOT, 'tests', 'web-e2e', 'build', 'compileSync', target, 'main', 'developmentExecutable', 'kotlin');
   const resourcesDir = path.join(REPO_ROOT, 'tests', 'web-e2e', 'src', 'wasmJsMain', 'resources');
   const processedResourcesDir = path.join(REPO_ROOT, 'tests', 'web-e2e', 'build', 'processedResources', target, 'main');
@@ -528,7 +595,20 @@ async function runInputMatrixSuite(browser, target) {
   try {
     const opened = await openTargetPage(browser, url);
     ctx = opened.context;
-    const { page, pageErrors } = opened;
+    const { page, pageErrors, consoleWarnings } = opened;
+
+    // 0. Parikshan light-DOM viewport contract
+    const viewportContract = await page.evaluate(() => {
+      const vp = document.querySelector('[data-luta-viewport="true"]');
+      return {
+        hasViewport: Boolean(vp),
+        hasShadowRoot: Boolean(vp?.shadowRoot),
+        canvasCount: document.querySelectorAll('canvas').length,
+      };
+    });
+    assert.equal(viewportContract.hasViewport, true, 'Expected [data-luta-viewport="true"] root');
+    assert.equal(viewportContract.hasShadowRoot, false, 'Expected light-DOM viewport with shadowRoot === null');
+    assert.equal(viewportContract.canvasCount, 0, 'Expected 0 <canvas> elements');
 
     // 1. Single-line <input>
     await clickByTestId(page, 'e2e_single_input');
@@ -676,9 +756,27 @@ async function runInputMatrixSuite(browser, target) {
       assert.equal(layoutCheck.shadowBox?.layoutAttr, 'grid');
     }
 
-    // 7. Dialog-hosted BasicTextField
+    // 7. Dialog-hosted BasicTextField & Parikshan light-DOM dialog contract
     await clickByTestId(page, 'e2e_open_dialog');
     await page.locator('[data-testid="e2e_dialog_surface"]').waitFor({ state: 'visible', timeout: 5000 });
+    const dialogContract = await page.evaluate(() => {
+      const overlay = document.querySelector('[data-luta-overlay="dialog"][role="dialog"][aria-modal="true"]');
+      const surface = document.querySelector('[data-testid="e2e_dialog_surface"]');
+      const closeBtn = document.querySelector('[data-testid="e2e_close_dialog"]');
+      const closeRect = closeBtn?.getBoundingClientRect();
+      return {
+        hasOverlay: Boolean(overlay),
+        containsSurface: Boolean(overlay && surface && overlay.contains(surface)),
+        closeRole: closeBtn?.getAttribute('role') || null,
+        closeHasBox: Boolean(closeRect && closeRect.width > 0 && closeRect.height > 0),
+      };
+    });
+    assert.deepEqual(dialogContract, {
+      hasOverlay: true,
+      containsSurface: true,
+      closeRole: 'button',
+      closeHasBox: true,
+    }, `Parikshan light-DOM dialog contract failed (${browserName}/${target}): ${JSON.stringify(dialogContract)}`);
     await clickByTestId(page, 'e2e_dialog_input');
     await page.waitForFunction(() => {
       const el = document.activeElement;
@@ -692,7 +790,123 @@ async function runInputMatrixSuite(browser, target) {
     await page.locator('[data-testid="e2e_dialog_surface"]').waitFor({ state: 'detached', timeout: 5000 });
     await waitForText(page, 'e2e_dialog_outer_mirror', (t) => t === 'Inside Dialog', 'outer mirror persisted after dialog close');
 
-    // 8. Enterprise IEEE 754, 64-bit Long, arithmetic traps & Web Crypto compliance verification
+    // 8. RTL layout, mirrored shape corners, and dir="rtl" text
+    const rtlCheck = await page.evaluate(() => {
+      const first = document.querySelector('[data-testid="e2e_rtl_first"]')?.getBoundingClientRect();
+      const second = document.querySelector('[data-testid="e2e_rtl_second"]')?.getBoundingClientRect();
+      const shape = document.querySelector('[data-testid="e2e_rtl_shape"]');
+      const shapeCs = shape ? getComputedStyle(shape) : null;
+      const rtlSpan = document.querySelector('[data-testid="e2e_rtl_text"] span[data-luta-text][dir="rtl"]');
+      const rtlSpanCs = rtlSpan ? getComputedStyle(rtlSpan) : null;
+      return {
+        firstLeft: first?.left ?? null,
+        secondLeft: second?.left ?? null,
+        topLeft: shapeCs?.borderTopLeftRadius ?? null,
+        topRight: shapeCs?.borderTopRightRadius ?? null,
+        bottomRight: shapeCs?.borderBottomRightRadius ?? null,
+        bottomLeft: shapeCs?.borderBottomLeftRadius ?? null,
+        hasRtlSpan: Boolean(rtlSpan),
+        rtlDirection: rtlSpanCs?.direction ?? null,
+      };
+    });
+    assert.ok(
+      rtlCheck.firstLeft !== null && rtlCheck.secondLeft !== null && rtlCheck.firstLeft > rtlCheck.secondLeft,
+      `Expected RTL Row e2e_rtl_first.left > e2e_rtl_second.left (${browserName}/${target}): ${JSON.stringify(rtlCheck)}`
+    );
+    // RoundedCornerShape(topStart=16.dp, bottomStart=16.dp) on a 28.dp-tall box clamps to 14px per corner and mirrors to the right in RTL.
+    assert.equal(rtlCheck.topRight, '14px', `Expected mirrored topRight radius 14px: ${JSON.stringify(rtlCheck)}`);
+    assert.equal(rtlCheck.bottomRight, '14px', `Expected mirrored bottomRight radius 14px: ${JSON.stringify(rtlCheck)}`);
+    assert.equal(rtlCheck.topLeft, '0px', `Expected mirrored topLeft radius 0px: ${JSON.stringify(rtlCheck)}`);
+    assert.equal(rtlCheck.bottomLeft, '0px', `Expected mirrored bottomLeft radius 0px: ${JSON.stringify(rtlCheck)}`);
+    assert.equal(rtlCheck.hasRtlSpan, true, `Expected dir="rtl" text span: ${JSON.stringify(rtlCheck)}`);
+    assert.equal(rtlCheck.rtlDirection, 'rtl', `Expected computed direction=rtl: ${JSON.stringify(rtlCheck)}`);
+
+    // 9. Browser Back (popstate) -> NavigationEventHandler + Dialog LIFO
+    await clickByTestId(page, 'e2e_push_route');
+    await waitForText(page, 'e2e_route_depth', (t) => t === 'depth:1', 'route depth 1');
+    await clickByTestId(page, 'e2e_push_route');
+    await waitForText(page, 'e2e_route_depth', (t) => t === 'depth:2', 'route depth 2');
+    await clickByTestId(page, 'e2e_open_dialog');
+    await page.locator('[data-testid="e2e_dialog_surface"]').waitFor({ state: 'visible', timeout: 5000 });
+    await page.evaluate(() => window.history.back());
+    await page.locator('[data-testid="e2e_dialog_surface"]').waitFor({ state: 'detached', timeout: 5000 });
+    const depthAfterDialogBack = await page.locator('[data-testid="e2e_route_depth"]').textContent();
+    assert.equal(depthAfterDialogBack, 'depth:2', `Expected Dialog back not to pop route depth (${browserName}/${target})`);
+    await page.waitForTimeout(80);
+    await page.evaluate(() => window.history.back());
+    await waitForText(page, 'e2e_route_depth', (t) => t === 'depth:1', 'route depth popped 2 -> 1');
+    await page.waitForTimeout(80);
+    await page.evaluate(() => window.history.back());
+    await waitForText(page, 'e2e_route_depth', (t) => t === 'depth:0', 'route depth popped 1 -> 0');
+
+    // 10. WindowInsets safe-area updates
+    await page.evaluate(() => {
+      document.documentElement.style.setProperty('--cmp-safe-top', '24px');
+      window.dispatchEvent(new Event('resize'));
+    });
+    await waitForText(page, 'e2e_insets_status', (t) => t.startsWith('top:24|content:24|'), 'safeDrawing/safeContent top=24');
+    await page.evaluate(() => {
+      document.documentElement.style.setProperty('--cmp-safe-top', '0px');
+      window.dispatchEvent(new Event('resize'));
+    });
+    await waitForText(page, 'e2e_insets_status', (t) => t.startsWith('top:0|content:0|'), 'safeDrawing/safeContent reset top=0');
+
+    // 11. Keyboard focus traversal (Tab / Shift+Tab)
+    await clickByTestId(page, 'e2e_focus_a');
+    await waitForText(page, 'e2e_focus_status', (t) => t === 'focused:a', 'focus box a');
+    await page.keyboard.press('Tab');
+    await waitForText(page, 'e2e_focus_status', (t) => t === 'focused:b', 'Tab moves focus a -> b');
+    await page.keyboard.press('Shift+Tab');
+    await waitForText(page, 'e2e_focus_status', (t) => t === 'focused:a', 'Shift+Tab moves focus b -> a');
+
+    // 12. Multiline Paragraph & InlineTextContent (placeholderRects)
+    const richMetricsText = await waitForText(
+      page,
+      'e2e_paragraph_metrics',
+      (t) => t !== 'pending' && t.includes('lines:'),
+      'multiline paragraph metrics'
+    );
+    const metricsMatch = /^lines:(\d+)\|ph:(\d+)\|l1:(-?\d+)\|last:(\d+)\|range:(\d+)-(\d+)$/.exec(richMetricsText.trim());
+    assert.ok(metricsMatch, `Unexpected paragraph metrics format (${browserName}/${target}): ${richMetricsText}`);
+    const [, linesStr, phStr, l1Str, lastStr, rangeStartStr, rangeEndStr] = metricsMatch;
+    assert.ok(Number(linesStr) >= 2, `Expected lines >= 2, got ${richMetricsText}`);
+    assert.ok(Number(phStr) >= 1, `Expected placeholderRects >= 1, got ${richMetricsText}`);
+    assert.ok(Number(l1Str) > 0, `Expected getLineStart(1) > 0, got ${richMetricsText}`);
+    assert.ok(Number(lastStr) >= 1, `Expected last line index >= 1, got ${richMetricsText}`);
+    assert.ok(Number(rangeEndStr) > Number(rangeStartStr), `Expected non-empty getRangeForRect, got ${richMetricsText}`);
+
+    const richDomCheck = await page.evaluate(() => {
+      const badge = document.querySelector('[data-testid="e2e_inline_badge"]')?.getBoundingClientRect();
+      const span = document.querySelector('[data-testid="e2e_multiline_rich_text"] span[data-luta-text]');
+      const placeholder = span?.querySelector('span[data-luta-placeholder="true"]');
+      return {
+        badgeW: badge?.width ?? 0,
+        badgeH: badge?.height ?? 0,
+        hasPlaceholderSpacer: Boolean(placeholder),
+        hasObjectReplacement: (span?.textContent || '').includes('\uFFFC'),
+      };
+    });
+    assert.ok(richDomCheck.badgeW > 0 && richDomCheck.badgeH > 0, `Expected non-empty inline badge: ${JSON.stringify(richDomCheck)}`);
+    assert.equal(richDomCheck.hasPlaceholderSpacer, true, `Expected placeholder spacer span: ${JSON.stringify(richDomCheck)}`);
+    assert.equal(richDomCheck.hasObjectReplacement, false, `Unexpected U+FFFC in rendered text: ${JSON.stringify(richDomCheck)}`);
+
+    // 13. One-time dev-mode warning (Canvas.drawVertices)
+    await clickByTestId(page, 'e2e_trigger_unsupported');
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    await clickByTestId(page, 'e2e_trigger_unsupported');
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    const vertexWarnings = consoleWarnings.filter((w) => w.includes('drawVertices'));
+    assert.equal(
+      vertexWarnings.length,
+      1,
+      `Expected strictly 1 one-time drawVertices warning (${browserName}/${target}), got ${vertexWarnings.length}: ${JSON.stringify(vertexWarnings)}`
+    );
+    assert.ok(
+      vertexWarnings[0].includes('[luta]') && (vertexWarnings[0].includes('Engine.CANVAS') || vertexWarnings[0].includes('HtmlElementView')),
+      `Unexpected drawVertices warning message: ${vertexWarnings[0]}`
+    );
+
+    // 14. Enterprise IEEE 754, 64-bit Long, arithmetic traps & Web Crypto compliance verification
     await clickByTestId(page, 'e2e_run_compliance');
     const complianceResult = await waitForText(
       page,
@@ -707,7 +921,7 @@ async function runInputMatrixSuite(browser, target) {
     );
 
     assert.deepEqual(pageErrors, [], `Expected 0 pageerrors, got: ${pageErrors.join(' | ')}`);
-    console.log(`[luta-e2e] PASS Suite B (:tests:web-e2e input matrix + compliance, ${target})`);
+    console.log(`[luta-e2e] PASS Suite B (:tests:web-e2e input matrix + completeness + compliance, ${browserName}/${target})`);
     return complianceResult;
   } finally {
     if (ctx) await ctx.close().catch(() => {});
@@ -716,7 +930,7 @@ async function runInputMatrixSuite(browser, target) {
   }
 }
 
-async function runPhase2StarterAndCspSuite(browser, target) {
+async function runPhase2StarterAndCspSuite(browser, target, browserName) {
   const outDir = path.join(REPO_ROOT, 'samples', 'starter', 'build', 'compileSync', target, 'main', 'developmentExecutable', 'kotlin');
   const resourcesDir = path.join(REPO_ROOT, 'samples', 'starter', 'src', 'wasmJsMain', 'resources');
   const processedResourcesDir = path.join(REPO_ROOT, 'samples', 'starter', 'build', 'processedResources', target, 'main');
@@ -773,7 +987,7 @@ async function runPhase2StarterAndCspSuite(browser, target) {
     assert.deepEqual(pageErrors, [], `Expected 0 pageerrors under strict CSP: ${pageErrors.join(' | ')}`);
     assert.deepEqual(check.cspViolations, [], `Expected 0 CSP violations: ${JSON.stringify(check.cspViolations)}`);
     assert.ok(check.hasGridBox && check.gridDisplay === 'grid', `Expected CSS grid layout on starter root Box: ${JSON.stringify(check)}`);
-    console.log(`[luta-e2e] PASS Suite C (:samples:starter strict CSP + CSS grid, ${target})`);
+    console.log(`[luta-e2e] PASS Suite C (:samples:starter strict CSP + CSS grid, ${browserName}/${target})`);
   } finally {
     if (ctx) await ctx.close().catch(() => {});
     try { server.closeAllConnections?.(); } catch (_) {}
@@ -781,7 +995,7 @@ async function runPhase2StarterAndCspSuite(browser, target) {
   }
 }
 
-async function runProdWasmComplianceSuite(browser, expectedCompliance) {
+async function runProdWasmComplianceSuite(browser, expectedCompliance, browserName) {
   const distDir = path.join(REPO_ROOT, 'tests', 'web-e2e', 'build', 'dist', 'wasmJs', 'productionExecutable');
   if (!fs.existsSync(distDir)) {
     throw new Error(
@@ -843,7 +1057,7 @@ async function runProdWasmComplianceSuite(browser, expectedCompliance) {
     }
 
     assert.deepEqual(pageErrors, [], `Expected 0 pageerrors in prod Wasm dist: ${pageErrors.join(' | ')}`);
-    console.log(`[luta-e2e] PASS Suite D (:tests:web-e2e prod Binaryen Wasm compliance -> ${prodCompliance})`);
+    console.log(`[luta-e2e] PASS Suite D (:tests:web-e2e prod Binaryen Wasm compliance, ${browserName} -> ${prodCompliance})`);
   } finally {
     if (ctx) await ctx.close().catch(() => {});
     try { server.closeAllConnections?.(); } catch (_) {}
@@ -853,55 +1067,62 @@ async function runProdWasmComplianceSuite(browser, expectedCompliance) {
 
 async function main() {
   const pw = loadPlaywright();
-  const browser = await launchChromium(pw.chromium);
   const failures = [];
-  const complianceByTarget = {};
-  try {
-    for (const target of ['js', 'wasmJs']) {
-      try {
-        await runPlaygroundSuite(browser, target);
-      } catch (err) {
-        console.error(`[luta-e2e] FAIL Suite A (${target}):`, err);
-        failures.push(`Suite A (${target}): ${err.message || err}`);
-      }
-      try {
-        complianceByTarget[target] = await runInputMatrixSuite(browser, target);
-      } catch (err) {
-        console.error(`[luta-e2e] FAIL Suite B (${target}):`, err);
-        failures.push(`Suite B (${target}): ${err.message || err}`);
-      }
-      if (PHASE2) {
+  for (const browserName of BROWSERS) {
+    const targets = browserName === 'chromium' ? ['js', 'wasmJs'] : ['wasmJs'];
+    let browser = null;
+    try {
+      browser = await launchBrowser(pw, browserName);
+      const complianceByTarget = {};
+      for (const target of targets) {
         try {
-          await runPhase2StarterAndCspSuite(browser, target);
+          await runPlaygroundSuite(browser, target, browserName);
         } catch (err) {
-          console.error(`[luta-e2e] FAIL Suite C (${target}):`, err);
-          failures.push(`Suite C (${target}): ${err.message || err}`);
+          console.error(`[luta-e2e] FAIL Suite A (${browserName}/${target}):`, err);
+          failures.push(`Suite A (${browserName}/${target}): ${err.message || err}`);
+        }
+        try {
+          complianceByTarget[target] = await runInputMatrixSuite(browser, target, browserName);
+        } catch (err) {
+          console.error(`[luta-e2e] FAIL Suite B (${browserName}/${target}):`, err);
+          failures.push(`Suite B (${browserName}/${target}): ${err.message || err}`);
+        }
+        if (PHASE2) {
+          try {
+            await runPhase2StarterAndCspSuite(browser, target, browserName);
+          } catch (err) {
+            console.error(`[luta-e2e] FAIL Suite C (${browserName}/${target}):`, err);
+            failures.push(`Suite C (${browserName}/${target}): ${err.message || err}`);
+          }
         }
       }
-    }
 
-    if (complianceByTarget.js && complianceByTarget.wasmJs) {
-      try {
-        assert.equal(
-          complianceByTarget.js,
-          complianceByTarget.wasmJs,
-          `Compliance digest mismatch between js (${complianceByTarget.js}) and wasmJs (${complianceByTarget.wasmJs})`
-        );
-      } catch (err) {
-        failures.push(`Cross-target compliance parity: ${err.message || err}`);
+      if (complianceByTarget.js && complianceByTarget.wasmJs) {
+        try {
+          assert.equal(
+            complianceByTarget.js,
+            complianceByTarget.wasmJs,
+            `Compliance digest mismatch between js (${complianceByTarget.js}) and wasmJs (${complianceByTarget.wasmJs}) on ${browserName}`
+          );
+        } catch (err) {
+          failures.push(`Cross-target compliance parity (${browserName}): ${err.message || err}`);
+        }
       }
-    }
 
-    if (PROD_WASM) {
-      try {
-        await runProdWasmComplianceSuite(browser, complianceByTarget.js || complianceByTarget.wasmJs || null);
-      } catch (err) {
-        console.error('[luta-e2e] FAIL Suite D (prod-wasm):', err);
-        failures.push(`Suite D (prod-wasm): ${err.message || err}`);
+      if (PROD_WASM) {
+        try {
+          await runProdWasmComplianceSuite(browser, complianceByTarget.js || complianceByTarget.wasmJs || null, browserName);
+        } catch (err) {
+          console.error(`[luta-e2e] FAIL Suite D (${browserName}/prod-wasm):`, err);
+          failures.push(`Suite D (${browserName}/prod-wasm): ${err.message || err}`);
+        }
       }
+    } catch (err) {
+      console.error(`[luta-e2e] FAIL Browser launch (${browserName}):`, err);
+      failures.push(`Browser (${browserName}): ${err.message || err}`);
+    } finally {
+      if (browser) await browser.close().catch(() => {});
     }
-  } finally {
-    await browser.close().catch(() => {});
   }
 
   if (failures.length > 0) {
@@ -911,7 +1132,7 @@ async function main() {
   const summaryParts = ['Suite A', 'Suite B'];
   if (PHASE2) summaryParts.push('Suite C [Phase 2]');
   if (PROD_WASM) summaryParts.push('Suite D [Prod Wasm]');
-  console.log(`[luta-e2e] ALL SUITES PASSED (${summaryParts.join(' + ')} across js and wasmJs).`);
+  console.log(`[luta-e2e] ALL SUITES PASSED (${summaryParts.join(' + ')} across ${BROWSERS.join(', ')}).`);
 }
 
 main().catch((err) => {

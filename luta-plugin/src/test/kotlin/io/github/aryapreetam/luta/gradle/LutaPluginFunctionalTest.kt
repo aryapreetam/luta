@@ -811,4 +811,195 @@ class LutaPluginFunctionalTest {
             assertTrue(second.output.contains("IOS_ARM64_EXCLUDES=false"), second.output)
         }
     }
+
+    private fun writeSyntheticComposeRuntime(repoDir: File, version: String) {
+        val artifactDir = repoDir.resolve("org/jetbrains/compose/runtime/runtime/$version").apply { mkdirs() }
+        artifactDir.resolve("runtime-$version.pom").writeText(
+            """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <project xmlns="http://maven.apache.org/POM/4.0.0">
+              <modelVersion>4.0.0</modelVersion>
+              <groupId>org.jetbrains.compose.runtime</groupId>
+              <artifactId>runtime</artifactId>
+              <version>$version</version>
+            </project>
+            """.trimIndent()
+        )
+        java.util.jar.JarOutputStream(artifactDir.resolve("runtime-$version.jar").outputStream()).close()
+    }
+
+    @Test
+    fun `Compose version mismatch guard fails fast on wrong minor, allows escape hatch, allows patch bumps, and ignores jvm`() {
+        val repoDir = Files.createTempDirectory("luta-fake-m2").toFile()
+        try {
+            writeSyntheticComposeRuntime(repoDir, "1.10.1")
+            writeSyntheticComposeRuntime(repoDir, "1.13.1")
+            val repoUri = repoDir.toURI().toString()
+
+            fun runCase(configName: String, version: String, extraArgs: List<String> = emptyList()): Pair<Boolean, String> {
+                var ok = false
+                var output = ""
+                withTestProject(
+                    """
+                    plugins {
+                        id("io.github.aryapreetam.luta")
+                    }
+
+                    repositories {
+                        maven { url = uri("$repoUri") }
+                    }
+
+                    val targetCfg = configurations.create("$configName")
+                    dependencies {
+                        add(targetCfg.name, "org.jetbrains.compose.runtime:runtime:$version")
+                    }
+
+                    tasks.register("resolveTarget") {
+                        doLast {
+                            println("RESOLVED=" + configurations.getByName("$configName").files.map { it.name })
+                        }
+                    }
+                    """
+                ) { projectDir ->
+                    val runner = GradleRunner.create()
+                        .withProjectDir(projectDir)
+                        .withPluginClasspath()
+                        .withArguments(listOf("resolveTarget") + extraArgs)
+                    val res = try {
+                        runner.build().also { ok = true }
+                    } catch (ex: org.gradle.testkit.runner.UnexpectedBuildFailure) {
+                        ok = false
+                        ex.buildResult
+                    }
+                    output = res.output
+                }
+                return ok to output
+            }
+
+            // 1. Wrong minor (1.10.1 vs 1.13.0) on web configuration -> fail fast
+            val (mismatchOk, mismatchOut) = runCase("wasmJsCompileClasspath", "1.10.1")
+            assertFalse(mismatchOk, "Expected 1.10.1 mismatch to fail fast:\n$mismatchOut")
+            assertTrue(mismatchOut.contains("1.10.1"), mismatchOut)
+            assertTrue(mismatchOut.contains("1.13"), mismatchOut)
+            assertTrue(mismatchOut.contains("-Pluta.allowComposeVersionMismatch=true"), mismatchOut)
+
+            // 2. Escape hatch allows mismatch with warning
+            val (bypassOk, bypassOut) = runCase(
+                "wasmJsCompileClasspath",
+                "1.10.1",
+                listOf("-Pluta.allowComposeVersionMismatch=true")
+            )
+            assertTrue(bypassOk, "Expected escape hatch to allow 1.10.1:\n$bypassOut")
+            assertTrue(bypassOut.contains("[luta] WARNING: Incompatible Compose Multiplatform version detected"), bypassOut)
+
+            // 3. Patch bump on same minor (1.13.1 vs 1.13.0) -> succeeds without escape hatch
+            val (patchOk, patchOut) = runCase("wasmJsCompileClasspath", "1.13.1")
+            assertTrue(patchOk, "Expected 1.13.1 patch bump to pass:\n$patchOut")
+            assertFalse(patchOut.contains("Incompatible Compose Multiplatform version"), patchOut)
+
+            // 4. Non-web configuration (jvmCompileClasspath) -> untouched even with 1.10.1
+            val (jvmOk, jvmOut) = runCase("jvmCompileClasspath", "1.10.1")
+            assertTrue(jvmOk, "Expected jvmCompileClasspath to stay untouched:\n$jvmOut")
+        } finally {
+            repoDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `emitAssetManifest defaults false, honors DSL and CLI override under CC, and rejects Engine CANVAS`() {
+        withTestProject(
+            """
+            import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
+            import io.github.aryapreetam.luta.gradle.WasmJsViteDistributionTask
+
+            plugins {
+                kotlin("multiplatform")
+                id("io.github.aryapreetam.luta")
+            }
+
+            repositories { mavenCentral() }
+
+            val dslManifest = providers.gradleProperty("testDslManifest")
+            if (dslManifest.orNull == "true") {
+                luta {
+                    emitAssetManifest.set(true)
+                }
+            }
+
+            kotlin {
+                @OptIn(ExperimentalWasmDsl::class)
+                wasmJs {
+                    browser()
+                    binaries.executable()
+                }
+            }
+
+            tasks.register("verifyManifestFlag") {
+                val flag = tasks.named("wasmJsViteDistribution", WasmJsViteDistributionTask::class.java)
+                    .flatMap { it.emitAssetManifest }
+                doLast {
+                    println("EMIT_MANIFEST=" + flag.get())
+                }
+            }
+            """
+        ) { projectDir ->
+            val defaultRes = GradleRunner.create()
+                .withProjectDir(projectDir)
+                .withPluginClasspath()
+                .withArguments("verifyManifestFlag", "--configuration-cache")
+                .build()
+            assertTrue(defaultRes.output.contains("EMIT_MANIFEST=false"), defaultRes.output)
+
+            val dslRes = GradleRunner.create()
+                .withProjectDir(projectDir)
+                .withPluginClasspath()
+                .withArguments("verifyManifestFlag", "-PtestDslManifest=true", "--configuration-cache")
+                .build()
+            assertTrue(dslRes.output.contains("EMIT_MANIFEST=true"), dslRes.output)
+
+            val cliRes = GradleRunner.create()
+                .withProjectDir(projectDir)
+                .withPluginClasspath()
+                .withArguments("verifyManifestFlag", "-Pluta.emitAssetManifest=true", "--configuration-cache")
+                .build()
+            assertTrue(cliRes.output.contains("EMIT_MANIFEST=true"), cliRes.output)
+        }
+
+        withTestProject(
+            """
+            import io.github.aryapreetam.luta.gradle.Engine
+
+            plugins {
+                id("io.github.aryapreetam.luta")
+            }
+
+            luta {
+                engine.set(Engine.CANVAS)
+                emitAssetManifest.set(true)
+            }
+            """
+        ) { projectDir ->
+            val failRes = GradleRunner.create()
+                .withProjectDir(projectDir)
+                .withPluginClasspath()
+                .withArguments("tasks")
+                .buildAndFail()
+            assertTrue(failRes.output.contains("luta.emitAssetManifest cannot be configured when engine = Engine.CANVAS"), failRes.output)
+        }
+
+        withTestProject(
+            """
+            plugins {
+                id("io.github.aryapreetam.luta")
+            }
+            """
+        ) { projectDir ->
+            val failRes = GradleRunner.create()
+                .withProjectDir(projectDir)
+                .withPluginClasspath()
+                .withArguments("tasks", "-Pluta.emitAssetManifest=maybe")
+                .buildAndFail()
+            assertTrue(failRes.output.contains("Invalid -Pluta.emitAssetManifest='maybe'. Expected true or false."), failRes.output)
+        }
+    }
 }

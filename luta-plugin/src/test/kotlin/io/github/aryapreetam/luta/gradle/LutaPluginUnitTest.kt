@@ -526,4 +526,96 @@ class LutaPluginUnitTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun `extractMajorMinor and isCompatibleComposeVersion enforce major minor compatibility`() {
+        kotlin.test.assertEquals(1 to 13, LutaPlugin.extractMajorMinor("1.13.0"))
+        kotlin.test.assertEquals(1 to 13, LutaPlugin.extractMajorMinor("1.13.1"))
+        kotlin.test.assertEquals(1 to 13, LutaPlugin.extractMajorMinor("1.13.2-rc01"))
+        kotlin.test.assertEquals(1 to 13, LutaPlugin.extractMajorMinor("1.13.0+dev5276"))
+        kotlin.test.assertEquals(null, LutaPlugin.extractMajorMinor("snapshot"))
+        kotlin.test.assertEquals(null, LutaPlugin.extractMajorMinor(""))
+
+        assertTrue(LutaPlugin.isCompatibleComposeVersion("1.13.0", "1.13.0"))
+        assertTrue(LutaPlugin.isCompatibleComposeVersion("1.13.1", "1.13.0"))
+        assertTrue(LutaPlugin.isCompatibleComposeVersion("1.13.2-rc01", "1.13.0"))
+        assertFalse(LutaPlugin.isCompatibleComposeVersion("1.10.1", "1.13.0"))
+        assertFalse(LutaPlugin.isCompatibleComposeVersion("1.12.0", "1.13.0"))
+        assertFalse(LutaPlugin.isCompatibleComposeVersion("1.14.0", "1.13.0"))
+        assertFalse(LutaPlugin.isCompatibleComposeVersion("2.0.0", "1.13.0"))
+        assertFalse(LutaPlugin.isCompatibleComposeVersion("invalid", "1.13.0"))
+    }
+
+    @Test
+    fun `AssetManifestGenerator writes deterministic SHA-256 and SRI sha384 hashes excluding manifest itself`() {
+        val tempDir = Files.createTempDirectory("luta-manifest-test").toFile()
+        try {
+            val distDir = tempDir.resolve("dist").apply { mkdirs() }
+            val bFile = distDir.resolve("z.js").apply { writeText("console.log('z');\n") }
+            val aFile = distDir.resolve("assets/a.wasm").apply {
+                parentFile.mkdirs()
+                writeBytes(byteArrayOf(0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00))
+            }
+            // Pre-existing manifest must be excluded from self-hashing
+            distDir.resolve(AssetManifestGenerator.DEFAULT_MANIFEST_NAME).writeText("{}")
+
+            val manifestFile = AssetManifestGenerator.generate(distDir)
+            assertTrue(manifestFile.isFile)
+            val text = manifestFile.readText()
+            assertTrue(text.contains(""""schemaVersion": 1"""))
+            assertTrue(text.contains(""""algorithm": "sha384""""))
+            assertFalse(text.contains(""""luta-manifest.json":"""))
+
+            val aIdx = text.indexOf(""""assets/a.wasm"""")
+            val zIdx = text.indexOf(""""z.js"""")
+            assertTrue(aIdx in 0 until zIdx, "Expected deterministic POSIX path sorting:\n$text")
+
+            fun expectedSha256(file: File): String =
+                java.security.MessageDigest.getInstance("SHA-256").digest(file.readBytes())
+                    .joinToString("") { "%02x".format(it) }
+
+            fun expectedSri(file: File): String =
+                "sha384-" + java.util.Base64.getEncoder().encodeToString(
+                    java.security.MessageDigest.getInstance("SHA-384").digest(file.readBytes())
+                )
+
+            assertTrue(text.contains(""""sha256": "${expectedSha256(aFile)}""""))
+            assertTrue(text.contains(""""integrity": "${expectedSri(aFile)}""""))
+            assertTrue(text.contains(""""sha256": "${expectedSha256(bFile)}""""))
+            assertTrue(text.contains(""""integrity": "${expectedSri(bFile)}""""))
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `standalone tooling helpers have zero org_gradle_api dependencies`() {
+        val classes = listOf(
+            ViteConfigGenerator::class.java,
+            ParityScriptGenerator::class.java,
+            WasmBinaryValidator::class.java,
+            AssetManifestGenerator::class.java,
+            EntryModuleResolver::class.java
+        )
+        for (cls in classes) {
+            for (field in cls.declaredFields) {
+                assertFalse(
+                    field.type.name.startsWith("org.gradle.api."),
+                    "${cls.simpleName}.${field.name} references Gradle API type ${field.type.name}"
+                )
+            }
+            for (method in cls.declaredMethods) {
+                assertFalse(
+                    method.returnType.name.startsWith("org.gradle.api."),
+                    "${cls.simpleName}.${method.name} returns Gradle API type ${method.returnType.name}"
+                )
+                for (param in method.parameterTypes) {
+                    assertFalse(
+                        param.name.startsWith("org.gradle.api."),
+                        "${cls.simpleName}.${method.name} takes Gradle API parameter ${param.name}"
+                    )
+                }
+            }
+        }
+    }
 }

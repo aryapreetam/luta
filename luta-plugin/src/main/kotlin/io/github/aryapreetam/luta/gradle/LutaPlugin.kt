@@ -56,6 +56,9 @@ abstract class LutaExtension {
     /** Production WebAssembly optimization policy. Defaults to [Optimization.Safe]. */
     abstract val optimization: Property<Optimization>
 
+    /** Emits `luta-manifest.json` with SHA-256 and SRI `sha384-...` hashes during `wasmJsViteDistribution`. Defaults to `false`. */
+    abstract val emitAssetManifest: Property<Boolean>
+
     /** Development server and hot-reload settings. Only applicable when [engine] is [Engine.DOM]. */
     @get:Nested
     abstract val devServer: LutaDevServerExtension
@@ -167,11 +170,70 @@ class LutaPlugin : Plugin<Project> {
                 )
             }
         }
+
+        internal fun resolveEmitAssetManifestOverride(project: Project): Boolean? {
+            val raw = project.providers.gradleProperty("luta.emitAssetManifest").orNull
+                ?: project.findProperty("luta.emitAssetManifest")?.toString()
+            val value = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+            return when (value.lowercase()) {
+                "true" -> true
+                "false" -> false
+                else -> throw GradleException(
+                    "Invalid -Pluta.emitAssetManifest='$value'. Expected true or false."
+                )
+            }
+        }
+
+        internal fun resolveAllowComposeVersionMismatch(project: Project): Boolean {
+            val raw = project.providers.gradleProperty("luta.allowComposeVersionMismatch").orNull
+                ?: project.findProperty("luta.allowComposeVersionMismatch")?.toString()
+            return raw?.trim()?.equals("true", ignoreCase = true) == true
+        }
+
+        private val MAJOR_MINOR_REGEX = Regex("""^(\d+)\.(\d+)(?:[.\-+].*)?$""")
+
+        internal fun extractMajorMinor(version: String): Pair<Int, Int>? {
+            val match = MAJOR_MINOR_REGEX.matchEntire(version.trim()) ?: return null
+            val major = match.groupValues[1].toIntOrNull() ?: return null
+            val minor = match.groupValues[2].toIntOrNull() ?: return null
+            return major to minor
+        }
+
+        internal fun isCompatibleComposeVersion(resolvedVersion: String, expectedVersion: String): Boolean {
+            val resolved = resolvedVersion.trim()
+            val expected = expectedVersion.trim()
+            if (resolved == expected) return true
+            val resolvedMm = extractMajorMinor(resolved) ?: return false
+            val expectedMm = extractMajorMinor(expected) ?: return false
+            return resolvedMm == expectedMm
+        }
+
+        internal fun composeVersionMismatchMessage(
+            resolvedVersion: String,
+            expectedVersion: String,
+            lutaVersion: String,
+            warningOnly: Boolean = false
+        ): String {
+            val expectedMm = extractMajorMinor(expectedVersion)?.let { "${it.first}.${it.second}" } ?: expectedVersion
+            val header = if (warningOnly) {
+                "WARNING: Incompatible Compose Multiplatform version detected (bypassed via -Pluta.allowComposeVersionMismatch=true)."
+            } else {
+                "FAILURE: Incompatible Compose Multiplatform version detected."
+            }
+            return """
+                |$header
+                |Resolved: $resolvedVersion
+                |Required: $expectedMm.x (Luta $lutaVersion targets Compose Multiplatform $expectedVersion strictly 1-to-1).
+                |Fix: Align Compose Multiplatform dependencies to $expectedMm.x, select the matching Luta release line, or pass -Pluta.allowComposeVersionMismatch=true to bypass this check.
+            """.trimMargin()
+        }
     }
 
     override fun apply(project: Project) {
         val engineOverride = resolveEngineOverride(project)
         val optimizationOverride = resolveOptimizationOverride(project)
+        val emitManifestOverride = resolveEmitAssetManifestOverride(project)
+        val allowComposeMismatch = resolveAllowComposeVersionMismatch(project)
         val extension = project.extensions.create("luta", LutaExtension::class.java).apply {
             engine.convention(engineOverride ?: Engine.DOM)
         }
@@ -254,17 +316,28 @@ class LutaPlugin : Plugin<Project> {
                         """.trimMargin()
                     )
                 }
+                if (extension.emitAssetManifest.isPresent && engineOverride == null) {
+                    throw GradleException(
+                        """
+                        |FAILURE: luta.emitAssetManifest cannot be configured when engine = Engine.CANVAS.
+                        |Reason: Luta asset integrity manifest generation only applies to Engine.DOM.
+                        |Fix: Remove luta.emitAssetManifest or set engine.set(Engine.DOM).
+                        """.trimMargin()
+                    )
+                }
                 return@afterEvaluate
             }
 
-            // Apply devServer and optimization conventions only for Engine.DOM
+            // Apply devServer, optimization, and manifest conventions only for Engine.DOM
             extension.devServer.reloadMode.convention(ReloadMode.HMR)
             extension.devServer.port.convention(DEFAULT_PORT)
             extension.devServer.viteVersion.convention(DEFAULT_VITE_VERSION)
             extension.optimization.convention(optimizationOverride ?: Optimization.Safe)
+            extension.emitAssetManifest.convention(emitManifestOverride ?: false)
 
             val activeReloadMode = extension.devServer.reloadMode.get()
             val activeOptimization = optimizationOverride ?: extension.optimization.get()
+            val activeEmitAssetManifest = emitManifestOverride ?: extension.emitAssetManifest.get()
             val isSnapshotCore = coreVersion.endsWith("-SNAPSHOT")
             val projectLogger = project.logger
             var warnedComposeMismatch = false
@@ -292,19 +365,31 @@ class LutaPlugin : Plugin<Project> {
 
                     incoming.afterResolve {
                         if (warnedComposeMismatch) return@afterResolve
-                        val resolvedRuntimeVersion = resolutionResult.allComponents
-                            .mapNotNull { it.moduleVersion }
-                            .firstOrNull {
-                                it.group == "org.jetbrains.compose.runtime" &&
-                                    (it.name == "runtime" || it.name == "runtime-wasm-js" || it.name == "runtime-js")
-                            }
-                            ?.version
-                        if (resolvedRuntimeVersion != null && resolvedRuntimeVersion != LutaBuildVersion.COMPOSE_VERSION) {
+                        val components = resolutionResult.allComponents.mapNotNull { it.moduleVersion }
+                        val resolvedComposeVersion = components.firstOrNull {
+                            it.group == "org.jetbrains.compose.runtime" &&
+                                (it.name == "runtime" || it.name == "runtime-wasm-js" || it.name == "runtime-js")
+                        }?.version ?: components.firstOrNull {
+                            it.group == "org.jetbrains.compose.ui" &&
+                                (it.name == "ui-text" || it.name == "ui-text-wasm-js" || it.name == "ui-text-js")
+                        }?.version ?: components.firstOrNull {
+                            it.group == "org.jetbrains.compose.foundation" &&
+                                (it.name == "foundation" || it.name == "foundation-wasm-js" || it.name == "foundation-js")
+                        }?.version
+
+                        if (resolvedComposeVersion != null && !isCompatibleComposeVersion(resolvedComposeVersion, LutaBuildVersion.COMPOSE_VERSION)) {
                             warnedComposeMismatch = true
-                            projectLogger.warn(
-                                "[luta] Resolved Compose Multiplatform runtime $resolvedRuntimeVersion; " +
-                                    "Luta ${LutaBuildVersion.VERSION} is built and verified against Compose ${LutaBuildVersion.COMPOSE_VERSION}."
+                            val message = composeVersionMismatchMessage(
+                                resolvedVersion = resolvedComposeVersion,
+                                expectedVersion = LutaBuildVersion.COMPOSE_VERSION,
+                                lutaVersion = LutaBuildVersion.VERSION,
+                                warningOnly = allowComposeMismatch
                             )
+                            if (allowComposeMismatch) {
+                                projectLogger.warn("[luta] $message")
+                            } else {
+                                throw GradleException(message)
+                            }
                         }
                     }
                 }
@@ -603,6 +688,7 @@ class LutaPlugin : Plugin<Project> {
                     projectRootDir.convention(project.layout.projectDirectory)
                     rootDir.convention(project.rootProject.layout.projectDirectory)
                     viteVersion.convention(extension.devServer.viteVersion)
+                    emitAssetManifest.convention(activeEmitAssetManifest)
                 }
 
                 project.tasks.matching { it.name == "wasmJsBrowserDistribution" }.configureEach {
