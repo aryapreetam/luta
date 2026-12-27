@@ -95,23 +95,27 @@ jobs:
           fi
 
           echo "Staging local core artifacts from submodule (CORE_CHANGED=${CORE_CHANGED}, POM live check skipped/404)..."
-          if [ -n "${ANDROID_HOME:-}" ] && [ ! -d "$ANDROID_HOME/platforms/android-33" ]; then
-            (set +o pipefail; yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-33" >/dev/null)
+          if [ -n "${ANDROID_HOME:-}" ] && [ ! -d "$ANDROID_HOME/platforms/android-34" ]; then
+            (set +o pipefail; yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" >/dev/null)
           fi
           CORE_TEMP_M2="${RUNNER_TEMP}/luta-core-raw-m2"
           mkdir -p "$CORE_TEMP_M2"
           (
             cd core
-            ./gradlew \
+            export ANDROIDX_JDK21="${ANDROIDX_JDK21:-$JAVA_HOME}"
+            env -u PROJECT_PREFIX ./gradlew \
               :compose:ui:ui:publishJsPublicationToMavenLocal \
               :compose:ui:ui:publishWasmJsPublicationToMavenLocal \
               :compose:ui:ui-graphics:publishJsPublicationToMavenLocal \
               :compose:ui:ui-graphics:publishWasmJsPublicationToMavenLocal \
-              :compose:ui:ui-text:publishJsPublicationToMavenLocal \
-              :compose:ui:ui-text:publishWasmJsPublicationToMavenLocal \
+              :compose:ui:ui-skiko:publishJsPublicationToMavenLocal \
+              :compose:ui:ui-skiko:publishWasmJsPublicationToMavenLocal \
+              -Pcompose.platforms=web \
+              --no-configure-on-demand \
               --max-workers=2 \
+              --no-configuration-cache \
               -Dmaven.repo.local="$CORE_TEMP_M2" \
-              -Dorg.gradle.jvmargs="-Xmx6g -XX:+UseParallelGC -Dkotlin.daemon.jvm.options=-Xmx3g,-XX:MaxMetaspaceSize=1g -Dlint.nullness.ignore-deprecated=true -Dorg.gradle.configuration-cache.internal.load-after-store=false" \
+              -Dorg.gradle.jvmargs="-Xmx6g -XX:+UseParallelGC -Dkotlin.daemon.jvm.options=-Xmx3g,-XX:MaxMetaspaceSize=1g -Dlint.nullness.ignore-deprecated=true -Dfile.encoding=UTF-8" \
               "-Pjetbrains.publication.version.COMPOSE=${COMPOSE_VERSION}-luta-SNAPSHOT"
           )
           python3 scripts/package-core-web.py \
@@ -148,7 +152,7 @@ jobs:
           fi
           echo "Verified 0 B skiko.wasm and validateWasmBinary PASS across production distributions"
 
-      - name: Run Web E2E Suite (Playground + Input Matrix + Phase 2 + Prod Wasm Compliance)
+      - name: Run Web E2E Suite (Playground + Input Matrix + CSS Layout/CSP + Prod Wasm Compliance)
         run: node scripts/verify-web-e2e.mjs --phase2 --prod-wasm
 
       - name: Upload Web Parity Reports

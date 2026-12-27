@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Deterministic packager for Luta's 3 modified Compose UI web modules
-(ui, ui-graphics, ui-text) across js and wasm-js targets.
+(ui, ui-graphics, ui-skiko) across js and wasm-js targets.
 
 Keeps core/buildSrc 100% untouched by transforming artifacts published by
 core/gradlew into a validated Maven repository layout under
@@ -30,7 +30,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 
-LUTA_MODULES = ("ui", "ui-graphics", "ui-text")
+LUTA_MODULES = ("ui", "ui-graphics", "ui-skiko")
 LEAF_SUFFIXES = ("js", "wasm-js")
 LUTA_ARTIFACT_NAMES = {
     mod for mod in LUTA_MODULES
@@ -120,6 +120,35 @@ def inject_gradle_metadata_marker(xml_body: str) -> str:
     return '<?xml version="1.0" encoding="UTF-8"?>\n' + xml_body.replace(needle, marker + needle, 1) + "\n"
 
 
+def rewrite_pom_dependencies_container(
+    deps_elem: ET.Element | None,
+    group: str,
+    version: str,
+    source_version: str,
+    compose_version: str,
+) -> None:
+    if deps_elem is None:
+        return
+    to_remove = []
+    for dep in list(deps_elem.findall(q("dependency"))):
+        dep_group = dep.findtext(q("groupId")) or ""
+        dep_artifact = dep.findtext(q("artifactId")) or ""
+        dep_version = dep.findtext(q("version")) or ""
+
+        if dep_group == "org.jetbrains.skiko":
+            to_remove.append(dep)
+            continue
+
+        if dep_group == "org.jetbrains.compose.ui" and dep_artifact in LUTA_ARTIFACT_NAMES:
+            set_or_create(dep, "groupId", group)
+            set_or_create(dep, "version", version)
+        elif dep_version == source_version or dep_version.endswith("-SNAPSHOT"):
+            set_or_create(dep, "version", compose_version)
+
+    for dep in to_remove:
+        deps_elem.remove(dep)
+
+
 def rewrite_leaf_pom(
     src_pom: Path,
     dst_pom: Path,
@@ -134,29 +163,48 @@ def rewrite_leaf_pom(
     existing_desc = root.findtext(q("description")) or f"Luta zero-Skiko DOM engine module ({artifact})."
     apply_luta_pom_metadata(root, group, artifact, version, existing_desc)
 
-    deps_elem = root.find(q("dependencies"))
-    if deps_elem is not None:
-        to_remove = []
-        for dep in list(deps_elem.findall(q("dependency"))):
-            dep_group = dep.findtext(q("groupId")) or ""
-            dep_artifact = dep.findtext(q("artifactId")) or ""
-            dep_version = dep.findtext(q("version")) or ""
-
-            if dep_group == "org.jetbrains.skiko":
-                to_remove.append(dep)
-                continue
-
-            if dep_group == "org.jetbrains.compose.ui" and dep_artifact in LUTA_ARTIFACT_NAMES:
-                set_or_create(dep, "groupId", group)
-                set_or_create(dep, "version", version)
-            elif dep_version == source_version or dep_version.endswith("-SNAPSHOT"):
-                set_or_create(dep, "version", compose_version)
-
-        for dep in to_remove:
-            deps_elem.remove(dep)
+    rewrite_pom_dependencies_container(
+        root.find(q("dependencies")), group, version, source_version, compose_version
+    )
+    dep_mgmt = root.find(q("dependencyManagement"))
+    if dep_mgmt is not None:
+        rewrite_pom_dependencies_container(
+            dep_mgmt.find(q("dependencies")), group, version, source_version, compose_version
+        )
 
     ET.indent(tree, space="  ")
     dst_pom.write_text(inject_gradle_metadata_marker(ET.tostring(root, encoding="unicode")), encoding="utf-8")
+
+
+def rewrite_module_dep_list(
+    items: list[dict],
+    group: str,
+    version: str,
+    source_version: str,
+    compose_version: str,
+) -> list[dict]:
+    new_items = []
+    for dep in items:
+        dep_group = dep.get("group", "")
+        dep_mod = dep.get("module", "")
+        if dep_group == "org.jetbrains.skiko":
+            continue
+
+        ver_obj = dep.get("version")
+        if dep_group == "org.jetbrains.compose.ui" and dep_mod in LUTA_ARTIFACT_NAMES:
+            dep["group"] = group
+            if isinstance(ver_obj, dict):
+                for key in ("requires", "strictly", "prefers"):
+                    if key in ver_obj:
+                        ver_obj[key] = version
+            else:
+                dep["version"] = {"requires": version}
+        elif isinstance(ver_obj, dict):
+            for key in ("requires", "strictly", "prefers"):
+                if ver_obj.get(key) == source_version or str(ver_obj.get(key, "")).endswith("-SNAPSHOT"):
+                    ver_obj[key] = compose_version
+        new_items.append(dep)
+    return new_items
 
 
 def rewrite_leaf_module(
@@ -183,29 +231,14 @@ def rewrite_leaf_module(
     }
 
     for variant in meta.get("variants", []):
-        new_deps = []
-        for dep in variant.get("dependencies", []):
-            dep_group = dep.get("group", "")
-            dep_mod = dep.get("module", "")
-            if dep_group == "org.jetbrains.skiko":
-                continue
-
-            ver_obj = dep.get("version")
-            if dep_group == "org.jetbrains.compose.ui" and dep_mod in LUTA_ARTIFACT_NAMES:
-                dep["group"] = group
-                if isinstance(ver_obj, dict):
-                    for key in ("requires", "strictly", "prefers"):
-                        if key in ver_obj:
-                            ver_obj[key] = version
-                else:
-                    dep["version"] = {"requires": version}
-            elif isinstance(ver_obj, dict):
-                for key in ("requires", "strictly", "prefers"):
-                    if ver_obj.get(key) == source_version or str(ver_obj.get(key, "")).endswith("-SNAPSHOT"):
-                        ver_obj[key] = compose_version
-            new_deps.append(dep)
         if "dependencies" in variant:
-            variant["dependencies"] = new_deps
+            variant["dependencies"] = rewrite_module_dep_list(
+                variant["dependencies"], group, version, source_version, compose_version
+            )
+        if "dependencyConstraints" in variant:
+            variant["dependencyConstraints"] = rewrite_module_dep_list(
+                variant["dependencyConstraints"], group, version, source_version, compose_version
+            )
 
         for fentry in variant.get("files", []):
             old_name = fentry["name"]
@@ -276,7 +309,7 @@ def write_root_module(dst_module: Path, group: str, module_name: str, version: s
         },
         "createdBy": {
             "gradle": {
-                "version": "8.13",
+                "version": "9.5.0",
             }
         },
         "variants": [
@@ -380,7 +413,12 @@ def sign_file(path: Path, passphrase: str | None, key_id: str | None) -> None:
     subprocess.run(cmd, check=True)
 
 
-def validate_staging_repo(staging_dir: Path, group: str, version: str) -> None:
+def validate_staging_repo(
+    staging_dir: Path,
+    group: str,
+    version: str,
+    source_version: str | None = None,
+) -> None:
     group_rel = Path(*group.split("."))
     errors: list[str] = []
 
@@ -400,6 +438,8 @@ def validate_staging_repo(staging_dir: Path, group: str, version: str) -> None:
                 errors.append(f"Missing required metadata file: {f}")
                 continue
             text = f.read_text(encoding="utf-8")
+            if source_version and source_version in text:
+                errors.append(f"Source version '{source_version}' leaked into {f}")
             if "SNAPSHOT" in text and not version.endswith("-SNAPSHOT"):
                 errors.append(f"SNAPSHOT reference leaked into {f}")
             if "org.jetbrains.skiko" in text:
@@ -497,8 +537,8 @@ def upload_bundle_to_central(bundle_zip: Path, deployment_name: str, username: s
 def main() -> int:
     parser = argparse.ArgumentParser(description="Package Luta's 3 modified Compose UI web modules.")
     parser.add_argument("--source-repo", type=Path, help="Local Maven repo containing core/ publications")
-    parser.add_argument("--source-version", default="1.10.1-luta-SNAPSHOT", help="Source version emitted by core/gradlew")
-    parser.add_argument("--compose-version", default="1.10.1", help="Upstream Compose Multiplatform version for untouched deps")
+    parser.add_argument("--source-version", default="1.13.0-luta-SNAPSHOT", help="Source version emitted by core/gradlew")
+    parser.add_argument("--compose-version", default="1.13.0", help="Upstream Compose Multiplatform version for untouched deps")
     parser.add_argument("--group", default="io.github.aryapreetam.luta", help="Target Maven groupId")
     parser.add_argument("--version", required=True, help="Target release version (e.g. 0.0.1)")
     parser.add_argument("--output-dir", type=Path, help="Staging Maven repository output directory")
@@ -530,7 +570,7 @@ def main() -> int:
 
     signable_files: list[Path] = []
 
-    # 1. Package the 6 leaf web artifacts (ui, ui-graphics, ui-text x {js, wasm-js})
+    # 1. Package the 6 leaf web artifacts (ui, ui-graphics, ui-skiko x {js, wasm-js})
     for mod in LUTA_MODULES:
         for suffix in LEAF_SUFFIXES:
             artifact = f"{mod}-{suffix}"
@@ -581,7 +621,7 @@ def main() -> int:
                 write_checksums(f)
                 signable_files.append(f)
 
-    # 2. Generate the 3 lightweight Web-only root KMP umbrella modules (ui, ui-graphics, ui-text)
+    # 2. Generate the 3 lightweight Web-only root KMP umbrella modules (ui, ui-graphics, ui-skiko)
     for mod in LUTA_MODULES:
         dst_dir = dst_group_dir / mod / args.version
         dst_dir.mkdir(parents=True, exist_ok=True)
@@ -597,7 +637,7 @@ def main() -> int:
             signable_files.append(f)
 
     # 3. Validate all 9 packaged artifacts before signing/installing/uploading
-    validate_staging_repo(staging_dir, args.group, args.version)
+    validate_staging_repo(staging_dir, args.group, args.version, source_version=args.source_version)
     print(f"[luta-core] Validated 9 artifacts under {args.group}:*:{args.version} in {staging_dir}")
 
     # 4. Optional GPG signing

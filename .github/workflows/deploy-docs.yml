@@ -122,23 +122,27 @@ jobs:
           fi
 
           echo "Maven Central artifact ${LIB_GROUP}:ui:${LIB_VERSION} not live yet; staging local core artifacts from submodule..."
-          if [ -n "${ANDROID_HOME:-}" ] && [ ! -d "$ANDROID_HOME/platforms/android-33" ]; then
-            (set +o pipefail; yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-33" >/dev/null)
+          if [ -n "${ANDROID_HOME:-}" ] && [ ! -d "$ANDROID_HOME/platforms/android-34" ]; then
+            (set +o pipefail; yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" >/dev/null)
           fi
           CORE_TEMP_M2="${RUNNER_TEMP}/luta-core-raw-m2"
           mkdir -p "$CORE_TEMP_M2"
           (
             cd core
-            ./gradlew \
+            export ANDROIDX_JDK21="${ANDROIDX_JDK21:-$JAVA_HOME}"
+            env -u PROJECT_PREFIX ./gradlew \
               :compose:ui:ui:publishJsPublicationToMavenLocal \
               :compose:ui:ui:publishWasmJsPublicationToMavenLocal \
               :compose:ui:ui-graphics:publishJsPublicationToMavenLocal \
               :compose:ui:ui-graphics:publishWasmJsPublicationToMavenLocal \
-              :compose:ui:ui-text:publishJsPublicationToMavenLocal \
-              :compose:ui:ui-text:publishWasmJsPublicationToMavenLocal \
+              :compose:ui:ui-skiko:publishJsPublicationToMavenLocal \
+              :compose:ui:ui-skiko:publishWasmJsPublicationToMavenLocal \
+              -Pcompose.platforms=web \
+              --no-configure-on-demand \
               --max-workers=2 \
+              --no-configuration-cache \
               -Dmaven.repo.local="$CORE_TEMP_M2" \
-              -Dorg.gradle.jvmargs="-Xmx6g -XX:+UseParallelGC -Dkotlin.daemon.jvm.options=-Xmx3g,-XX:MaxMetaspaceSize=1g -Dlint.nullness.ignore-deprecated=true -Dorg.gradle.configuration-cache.internal.load-after-store=false" \
+              -Dorg.gradle.jvmargs="-Xmx6g -XX:+UseParallelGC -Dkotlin.daemon.jvm.options=-Xmx3g,-XX:MaxMetaspaceSize=1g -Dlint.nullness.ignore-deprecated=true -Dfile.encoding=UTF-8" \
               -Pjetbrains.publication.version.COMPOSE="${COMPOSE_VERSION}-luta-SNAPSHOT"
           )
           python3 scripts/package-core-web.py \
@@ -150,7 +154,7 @@ jobs:
             --output-dir "${RUNNER_TEMP}/luta-core-staging" \
             --install-local
 
-      - name: Build Starter & Playground Canvas Baselines (CMP 1.10.1, -Pluta.engine=CANVAS)
+      - name: Build Starter & Playground Canvas Baselines (CMP 1.13.0, -Pluta.engine=CANVAS)
         if: steps.check-deploy.outputs.should_deploy == 'true'
         run: |
           ./gradlew :samples:starter:wasmJsBrowserDistribution :samples:playground:wasmJsBrowserDistribution -Pluta.engine=CANVAS --no-configuration-cache
@@ -162,7 +166,7 @@ jobs:
         if: steps.check-deploy.outputs.should_deploy == 'true'
         run: |
           rm -rf samples/playground/build/dist/wasmJs/productionExecutable
-          ./gradlew :samples:playground:wasmJsBrowserDistribution -Pluta.engine=CANVAS -PcmpProfile=1.13 --rerun-tasks --no-configuration-cache
+          ./gradlew :samples:playground:wasmJsBrowserDistribution -Pluta.engine=CANVAS -PcmpProfile=1.13-k25 --max-workers=1 --no-parallel --rerun-tasks --no-configuration-cache
           mkdir -p site/playground-canvas-latest
           cp -r samples/playground/build/dist/wasmJs/productionExecutable/* site/playground-canvas-latest/
 
@@ -170,7 +174,7 @@ jobs:
         if: steps.check-deploy.outputs.should_deploy == 'true'
         run: |
           ./gradlew :samples:starter:wasmJsViteDistribution :samples:playground:wasmJsViteDistribution --no-configuration-cache
-          SKIKO=$(find samples/starter/build/dist/wasmJs/vite samples/playground/build/dist/wasmJs/vite -name "*skiko*")
+          SKIKO=$(find samples/starter/build/dist/wasmJs/vite samples/playground/build/dist/wasmJs/vite \( -iname "skiko.wasm" -o -iname "skiko.mjs" -o -iname "skikod8.mjs" -o -iname "js-reexport-symbols.mjs" \))
           if [ -n "$SKIKO" ]; then
             echo "Error: Skiko leaked into Vite DOM distribution: $SKIKO"
             exit 1
