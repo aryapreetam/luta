@@ -32,6 +32,7 @@ kotlin {
             implementation(libs.compose.runtime)
             implementation(libs.compose.foundation)
             implementation(libs.compose.ui)
+            implementation("org.jetbrains.androidx.navigationevent:navigationevent-compose:1.1.0")
         }
     }
 }

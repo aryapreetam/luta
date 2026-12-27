@@ -127,17 +127,17 @@ jobs:
             --output-dir "${RUNNER_TEMP}/luta-core-staging" \
             --install-local
 
-      - name: Cache Playwright Chromium
+      - name: Cache Playwright Browsers (Chromium, WebKit, Firefox)
         uses: actions/cache@v4
         with:
           path: ~/.cache/ms-playwright
-          key: ms-playwright-${{ runner.os }}-${{ env.PLAYWRIGHT_VERSION }}
+          key: ms-playwright-${{ runner.os }}-${{ env.PLAYWRIGHT_VERSION }}-all
 
-      - name: Install Playwright Core & Chromium
+      - name: Install Playwright Core & Browsers (Chromium, WebKit, Firefox)
         run: |
           mkdir -p "$HOME/.luta/tools/playwright-core-${{ env.PLAYWRIGHT_VERSION }}"
           npm install --no-audit --no-fund --prefix "$HOME/.luta/tools/playwright-core-${{ env.PLAYWRIGHT_VERSION }}" "playwright-core@${{ env.PLAYWRIGHT_VERSION }}"
-          "$HOME/.luta/tools/playwright-core-${{ env.PLAYWRIGHT_VERSION }}/node_modules/.bin/playwright-core" install chromium --with-deps
+          "$HOME/.luta/tools/playwright-core-${{ env.PLAYWRIGHT_VERSION }}/node_modules/.bin/playwright-core" install chromium webkit firefox --with-deps
 
       - name: Run Automated JS vs Wasm Parity Gate
         run: ./gradlew :samples:starter:verifyWebParity :samples:playground:verifyWebParity :tests:web-e2e:verifyWebParity --no-configuration-cache
@@ -152,8 +152,8 @@ jobs:
           fi
           echo "Verified 0 B skiko.wasm and validateWasmBinary PASS across production distributions"
 
-      - name: Run Web E2E Suite (Playground + Input Matrix + CSS Layout/CSP + Prod Wasm Compliance)
-        run: node scripts/verify-web-e2e.mjs --phase2 --prod-wasm
+      - name: Run Web E2E Suite (Playground + Input Matrix + CSS Layout/CSP + Prod Wasm Compliance across Chromium/WebKit/Firefox)
+        run: node scripts/verify-web-e2e.mjs --phase2 --prod-wasm --browsers chromium,webkit,firefox
 
       - name: Upload Web Parity Reports
         if: always()

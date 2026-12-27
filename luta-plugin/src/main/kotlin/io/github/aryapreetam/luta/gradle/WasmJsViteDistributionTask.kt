@@ -54,6 +54,9 @@ abstract class WasmJsViteDistributionTask @Inject constructor(
     @get:Input
     abstract val viteVersion: Property<String>
 
+    @get:Input
+    abstract val emitAssetManifest: Property<Boolean>
+
     @TaskAction
     fun run() {
         val outDir = outputDirectory.get().asFile
@@ -126,6 +129,11 @@ abstract class WasmJsViteDistributionTask @Inject constructor(
                 "--config",
                 configFile.absolutePath
             )
+        }
+
+        if (emitAssetManifest.get()) {
+            val manifestFile = AssetManifestGenerator.generate(distDir)
+            logger.lifecycle("[luta] Generated asset integrity manifest at ${manifestFile.absolutePath}")
         }
 
         logger.lifecycle("[luta] Production distribution generated at ${distDir.absolutePath}")

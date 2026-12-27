@@ -4,23 +4,38 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeContent
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.appendInlineContent
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -29,28 +44,50 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.VertexMode
+import androidx.compose.ui.graphics.Vertices
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
+import androidx.compose.ui.text.TextGranularity
+import androidx.compose.ui.text.TextInclusionStrategy
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.navigationevent.NavigationEventHandler
+import androidx.navigationevent.NavigationEventInfo
+import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 
 private val PageBg = Color(0xFFF8FAFC)
 private val CardBg = Color(0xFFFFFFFF)
@@ -72,13 +109,43 @@ fun WebE2eApp() {
     var complianceStatus by remember { mutableStateOf("idle") }
     var showDialog by remember { mutableStateOf(false) }
     var dialogText by remember { mutableStateOf("") }
+    var routeDepth by remember { mutableIntStateOf(0) }
+    var focusedBox by remember { mutableStateOf("none") }
+    var paragraphMetrics by remember { mutableStateOf("pending") }
+    var unsupportedClicks by remember { mutableIntStateOf(0) }
+    val focusRequesterA = remember { FocusRequester() }
+    val focusRequesterB = remember { FocusRequester() }
+    val density = LocalDensity.current
+    val safeTop = WindowInsets.safeDrawing.getTop(density)
+    val safeContentTop = WindowInsets.safeContent.getTop(density)
+    val imeBottom = WindowInsets.ime.getBottom(density)
+    val navDispatcher = LocalNavigationEventDispatcherOwner.current?.navigationEventDispatcher
+    val routeBackHandler = remember {
+        E2eRouteBackHandler {
+            if (routeDepth > 0) {
+                routeDepth -= 1
+            }
+        }
+    }
+    DisposableEffect(navDispatcher) {
+        if (navDispatcher != null) {
+            navDispatcher.addHandler(routeBackHandler)
+        }
+        onDispose {
+            routeBackHandler.remove()
+        }
+    }
+    SideEffect {
+        routeBackHandler.isBackEnabled = routeDepth > 0
+    }
 
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .background(PageBg)
             .padding(20.dp),
-        contentAlignment = Alignment.TopCenter
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Column(
             modifier = Modifier
@@ -403,6 +470,241 @@ fun WebE2eApp() {
                     }
                 }
             }
+
+            // Completeness Matrix: RTL, History Back, WindowInsets, Focus, Multiline Inline Text, Dev Diagnostics
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalAlignment = Alignment.Top
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(CardBg)
+                        .border(1.dp, BorderColor, RoundedCornerShape(12.dp))
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    BasicText(
+                        text = "RTL, History Back & WindowInsets",
+                        style = sectionTitleStyle()
+                    )
+
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("e2e_rtl_row"),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = 64.dp, height = 28.dp)
+                                        .background(SurfaceBg)
+                                        .testTag("e2e_rtl_first"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    BasicText(text = "First", style = labelStyle())
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = 64.dp, height = 28.dp)
+                                        .background(SurfaceBg)
+                                        .testTag("e2e_rtl_second"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    BasicText(text = "Second", style = labelStyle())
+                                }
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 80.dp, height = 28.dp)
+                                    .clip(RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp, topEnd = 0.dp, bottomEnd = 0.dp))
+                                    .background(Accent)
+                                    .testTag("e2e_rtl_shape")
+                            )
+
+                            BasicText(
+                                text = "שלום Luta",
+                                modifier = Modifier.testTag("e2e_rtl_text"),
+                                style = inputTextStyle().copy(textDirection = TextDirection.Rtl)
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        E2eButton(
+                            label = "Push Route",
+                            tag = "e2e_push_route",
+                            onClick = { routeDepth += 1 }
+                        )
+                        BasicText(
+                            text = "depth:$routeDepth",
+                            modifier = Modifier.testTag("e2e_route_depth"),
+                            style = mirrorStyle()
+                        )
+                    }
+
+                    BasicText(
+                        text = "top:$safeTop|content:$safeContentTop|ime:$imeBottom",
+                        modifier = Modifier.testTag("e2e_insets_status"),
+                        style = mirrorStyle()
+                    )
+                }
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(CardBg)
+                        .border(1.dp, BorderColor, RoundedCornerShape(12.dp))
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    BasicText(
+                        text = "Focus, Inline Rich Text & Dev Warnings",
+                        style = sectionTitleStyle()
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(width = 72.dp, height = 32.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(SurfaceBg)
+                                .border(1.dp, BorderColor, RoundedCornerShape(6.dp))
+                                .pointerInput(Unit) {
+                                    detectTapGestures { focusRequesterA.requestFocus() }
+                                }
+                                .focusRequester(focusRequesterA)
+                                .onFocusChanged { if (it.isFocused) focusedBox = "a" }
+                                .focusable()
+                                .testTag("e2e_focus_a"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            BasicText(text = "Focus A", style = labelStyle())
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(width = 72.dp, height = 32.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(SurfaceBg)
+                                .border(1.dp, BorderColor, RoundedCornerShape(6.dp))
+                                .pointerInput(Unit) {
+                                    detectTapGestures { focusRequesterB.requestFocus() }
+                                }
+                                .focusRequester(focusRequesterB)
+                                .onFocusChanged { if (it.isFocused) focusedBox = "b" }
+                                .focusable()
+                                .testTag("e2e_focus_b"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            BasicText(text = "Focus B", style = labelStyle())
+                        }
+                        BasicText(
+                            text = "focused:$focusedBox",
+                            modifier = Modifier.testTag("e2e_focus_status"),
+                            style = mirrorStyle()
+                        )
+                    }
+
+                    val richText = remember {
+                        buildAnnotatedString {
+                            append("Luta multiline rich text ")
+                            appendInlineContent("badge", "[badge]")
+                            append(" with wrapped line metrics and range query check.")
+                        }
+                    }
+                    val inlineContent = remember {
+                        mapOf(
+                            "badge" to InlineTextContent(
+                                Placeholder(48.sp, 18.sp, PlaceholderVerticalAlign.TextCenter)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(Accent)
+                                        .testTag("e2e_inline_badge")
+                                )
+                            }
+                        )
+                    }
+                    Box(modifier = Modifier.width(220.dp)) {
+                        BasicText(
+                            text = richText,
+                            inlineContent = inlineContent,
+                            modifier = Modifier.testTag("e2e_multiline_rich_text"),
+                            style = inputTextStyle(),
+                            onTextLayout = { res ->
+                                val lines = res.lineCount
+                                val ph = res.placeholderRects.count { it != null }
+                                val l1 = if (lines > 1) res.getLineStart(1) else -1
+                                val last = res.getLineForOffset((res.layoutInput.text.length - 1).coerceAtLeast(0))
+                                val range = res.multiParagraph.getRangeForRect(
+                                    Rect(0f, 0f, res.size.width.toFloat(), res.size.height.toFloat()),
+                                    TextGranularity.Character,
+                                    TextInclusionStrategy.AnyOverlap
+                                )
+                                val next = "lines:$lines|ph:$ph|l1:$l1|last:$last|range:${range.start}-${range.end}"
+                                if (paragraphMetrics != next) {
+                                    paragraphMetrics = next
+                                }
+                            }
+                        )
+                    }
+                    BasicText(
+                        text = paragraphMetrics,
+                        modifier = Modifier.testTag("e2e_paragraph_metrics"),
+                        style = mirrorStyle()
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        E2eButton(
+                            label = "Invoke Unsupported API",
+                            tag = "e2e_trigger_unsupported",
+                            onClick = { unsupportedClicks += 1 }
+                        )
+                        Canvas(
+                            modifier = Modifier
+                                .size(16.dp)
+                                .testTag("e2e_unsupported_canvas")
+                        ) {
+                            val trigger = unsupportedClicks
+                            if (trigger > 0) {
+                                drawIntoCanvas { c ->
+                                    c.drawVertices(
+                                        Vertices(
+                                            vertexMode = VertexMode.Triangles,
+                                            positions = listOf(Offset(0f, 0f), Offset(8f, 0f), Offset(4f, 8f)),
+                                            textureCoordinates = listOf(Offset.Zero, Offset.Zero, Offset.Zero),
+                                            colors = listOf(Color.Red, Color.Green, Color.Blue),
+                                            indices = listOf(0, 1, 2)
+                                        ),
+                                        BlendMode.SrcOver,
+                                        Paint()
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -525,6 +827,21 @@ private fun inputTextStyle() = TextStyle(
     fontFamily = FontFamily.SansSerif,
     color = TextDark
 )
+
+private object E2eRouteNavInfo : NavigationEventInfo()
+
+private class E2eRouteBackHandler(
+    private val onBack: () -> Unit,
+) : NavigationEventHandler<NavigationEventInfo>(
+    initialInfo = E2eRouteNavInfo,
+    isBackEnabled = false,
+) {
+    override fun onBackCompleted() {
+        if (isBackEnabled) {
+            onBack()
+        }
+    }
+}
 
 private fun mirrorStyle() = TextStyle(
     fontSize = 12.sp,
