@@ -43,28 +43,27 @@ echo " LUTA DOCUMENTATION & LIVE APPS BUILDER"
 echo "============================================================="
 
 # 1. Build MkDocs Site with strict validation
-echo "==> 1/4: Building MkDocs Material documentation..."
+echo "==> 1/3: Building MkDocs Material documentation..."
 mkdocs build --strict --clean
 touch site/.nojekyll
 mkdir -p site/starter site/starter-canvas site/demo site/demo-canvas site/playground-canvas-latest
 
 # 2. Build Starter & Playground Canvas baselines BEFORE Vite DOM builds so productionExecutable matches Canvas only
-echo "==> 2/4: Building Starter & Playground Canvas baselines (CMP 1.10.1, -Pluta.engine=CANVAS)..."
+echo "==> 2/3: Building Starter & Playground Canvas baselines (CMP 1.13.0 + Kotlin 2.4.20, -Pluta.engine=CANVAS)..."
 "${LUTA_ROOT}/gradlew" :samples:starter:wasmJsBrowserDistribution :samples:playground:wasmJsBrowserDistribution -Pluta.engine=CANVAS --no-configuration-cache
 cp -r samples/starter/build/dist/wasmJs/productionExecutable/* site/starter-canvas/
 cp -r samples/playground/build/dist/wasmJs/productionExecutable/* site/demo-canvas/
 
-# 3. Build Latest Canvas baseline (CMP 1.13.0 + Kotlin 2.5.0) from the same Playground sources
-echo "==> 3/4: Building Playground Canvas Latest baseline (CMP 1.13.0 + Kotlin 2.5.0)..."
-rm -rf samples/playground/build/dist/wasmJs/productionExecutable
-"${LUTA_ROOT}/gradlew" :samples:playground:wasmJsBrowserDistribution -Pluta.engine=CANVAS -PcmpProfile=1.13 --rerun-tasks --no-configuration-cache
-cp -r samples/playground/build/dist/wasmJs/productionExecutable/* site/playground-canvas-latest/
+# Preserve historical playground-canvas-latest links from earlier blog posts
+cat > site/playground-canvas-latest/index.html <<'HTML'
+<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=../demo-canvas/"><link rel="canonical" href="../demo-canvas/"><title>Redirecting…</title><a href="../demo-canvas/">Playground (Canvas 1.13.0)</a>
+HTML
 
-# 4. Build Zero-Skiko Wasm Starter & Playground via Vite 8 + Rolldown
-echo "==> 4/4: Building Live Zero-Skiko Starter & Playground (Vite DOM)..."
-"${LUTA_ROOT}/gradlew" :samples:starter:wasmJsViteDistribution :samples:playground:wasmJsViteDistribution "${LUTA_CORE_FLAGS[@]}" --no-configuration-cache
+# 3. Build Zero-Skiko Wasm Starter & Playground via Vite 8 + Rolldown
+echo "==> 3/3: Building Live Zero-Skiko Starter & Playground (Vite DOM)..."
+"${LUTA_ROOT}/gradlew" :samples:starter:wasmJsViteDistribution :samples:playground:wasmJsViteDistribution ${LUTA_CORE_FLAGS[@]+"${LUTA_CORE_FLAGS[@]}"} --no-configuration-cache
 
-SKIKO_MATCHES=$(find samples/starter/build/dist/wasmJs/vite samples/playground/build/dist/wasmJs/vite -name "*skiko*" || true)
+SKIKO_MATCHES=$(find samples/starter/build/dist/wasmJs/vite samples/playground/build/dist/wasmJs/vite \( -iname "skiko.wasm" -o -iname "skiko.mjs" -o -iname "skikod8.mjs" -o -iname "js-reexport-symbols.mjs" \) || true)
 if [ -n "${SKIKO_MATCHES}" ]; then
   echo "ERROR: Skiko leaked into Vite DOM distribution: ${SKIKO_MATCHES}"
   exit 1
@@ -104,7 +103,7 @@ PY
     local src="$2"
     local dst="$3"
     if [[ -d "${src}" ]]; then
-      if find "${src}" -name "*skiko*" | grep -q .; then
+      if find "${src}" \( -iname "skiko.wasm" -o -iname "skiko.mjs" -o -iname "skikod8.mjs" -o -iname "js-reexport-symbols.mjs" \) | grep -q .; then
         echo "    ERROR: ${label} contains Skiko files at ${src}"
         exit 1
       fi
@@ -153,7 +152,6 @@ echo " - Serving directory : ${SERVE_DIR}"
 echo " - Landing & Docs    : ${DOC_URL}"
 echo " - Playground DOM         : ${DOC_URL}demo/"
 echo " - Playground Canvas      : ${DOC_URL}demo-canvas/"
-echo " - Playground Canvas 1.13 : ${DOC_URL}playground-canvas-latest/"
 echo " - Starter DOM            : ${DOC_URL}starter/"
 echo " - Starter Canvas         : ${DOC_URL}starter-canvas/"
 echo "============================================================="

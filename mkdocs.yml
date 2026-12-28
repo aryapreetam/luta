@@ -84,8 +84,7 @@ nav:
       - blog/index.md
   - Live Apps:
       - Playground (DOM): https://aryapreetam.github.io/luta/demo/
-      - Playground (Canvas 1.10.1): https://aryapreetam.github.io/luta/demo-canvas/
-      - Playground (Canvas 1.13.0 / Kotlin 2.5): https://aryapreetam.github.io/luta/playground-canvas-latest/
+      - Playground (Canvas 1.13.0): https://aryapreetam.github.io/luta/demo-canvas/
       - Luta Starter Template (DOM): https://aryapreetam.github.io/luta-starter/
       - Luta Starter Template (Canvas): https://aryapreetam.github.io/luta-starter/canvas/
       - Material 3 Gallery (DOM): https://aryapreetam.github.io/compose-material-3-gallery/

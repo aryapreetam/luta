@@ -56,6 +56,23 @@ jobs:
           echo "compose_version=${COMPOSE_VERSION}" >> "$GITHUB_OUTPUT"
           echo "Release coordinates: ${LIB_GROUP}:*:${LIB_VERSION} (Compose ${COMPOSE_VERSION})"
 
+      - name: Validate release version and tag
+        run: |
+          set -euo pipefail
+          LIB_VERSION="${{ steps.meta.outputs.version }}"
+          if [[ "$LIB_VERSION" == *-SNAPSHOT ]]; then
+            echo "Error: refusing to release SNAPSHOT version '$LIB_VERSION'. Bump libVersion in gradle.properties first."
+            exit 1
+          fi
+          if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref_type }}" = "tag" ]; then
+            EXPECTED_TAG="v${LIB_VERSION}"
+            if [ "${{ github.ref_name }}" != "$EXPECTED_TAG" ]; then
+              echo "Error: tag '${{ github.ref_name }}' does not match expected '${EXPECTED_TAG}' (libVersion=${LIB_VERSION})."
+              exit 1
+            fi
+          fi
+          echo "Validated release version ${LIB_VERSION}"
+
       - name: Import GPG key for core artifact signing
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.publish_core != false }}
         env:

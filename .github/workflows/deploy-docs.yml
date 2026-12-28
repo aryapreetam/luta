@@ -162,13 +162,13 @@ jobs:
           cp -r samples/starter/build/dist/wasmJs/productionExecutable/* site/starter-canvas/
           cp -r samples/playground/build/dist/wasmJs/productionExecutable/* site/demo-canvas/
 
-      - name: Build Playground Canvas Latest Baseline (CMP 1.13.0 + Kotlin 2.5.0)
+      - name: Write redirect for historical playground-canvas-latest links
         if: steps.check-deploy.outputs.should_deploy == 'true'
         run: |
-          rm -rf samples/playground/build/dist/wasmJs/productionExecutable
-          ./gradlew :samples:playground:wasmJsBrowserDistribution -Pluta.engine=CANVAS -PcmpProfile=1.13-k25 --max-workers=1 --no-parallel --rerun-tasks --no-configuration-cache
           mkdir -p site/playground-canvas-latest
-          cp -r samples/playground/build/dist/wasmJs/productionExecutable/* site/playground-canvas-latest/
+          cat > site/playground-canvas-latest/index.html <<'HTML'
+          <!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=../demo-canvas/"><link rel="canonical" href="../demo-canvas/"><title>Redirecting…</title><a href="../demo-canvas/">Playground (Canvas 1.13.0)</a>
+          HTML
 
       - name: Build Live Zero-Skiko Wasm Starter & Playground (Vite DOM)
         if: steps.check-deploy.outputs.should_deploy == 'true'
