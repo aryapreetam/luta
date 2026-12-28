@@ -1,24 +1,39 @@
 # Roadmap
 
-## Shipped (`v0.0.1` – `v0.0.3`)
+## Shipped (`v0.1.0`, Compose Multiplatform `1.13.0`)
 
-- **Zero-Skiko `webMain` Compose UI engine (`ui`, `ui-graphics`, `ui-text`):** Published to Maven Central for `wasmJs` and `js` (Compose Multiplatform `1.10.1`, Kotlin `2.3.21`), with `0` edits outside `core/compose/ui/*/src/webMain/`.
-- **Native HTML DOM & Phase 2 CSS Flexbox/Grid:** Geometric `DomLayoutClassifier` mapping container bounds directly to `display: flex` and `display: grid` (`<= 0.1px` `translate3d` fallback), inline SVG paths/gradients/filters, `<clipPath>` scopes, decoupled elevation shadows, `WebElementView` DOM mounting, W3C `FontFace` loading, synchronous click dispatch, `user-select: text`, W3C ARIA projection, `DomUriHandler`, and `data-testid`.
-- **Forms, `autocomplete` & OS/Extension IME:** Foreground `<input>` (`singleLine` / `type="password"` inside `<form data-luta-form="true" novalidate>`) and `<textarea>` controls inside `innerTextField` bounds supporting OS IMEs, Google Input Tools, `Cmd/Ctrl+A/C/X/V/Z`, `DomAutofillManager`, and 36 `ContentType` HTML `autocomplete` tokens.
-- **Gradle Plugin (`0.0.3`) & Production Safety:** Strict web-only scoping, `Engine.DOM` / `Engine.CANVAS` toggle, `Optimization.Safe` (default IEEE 754 + trap-preserving Binaryen policy) vs. `Optimization.Aggressive`, `validateWasmBinary` Node V8 closure/Zero-Skiko gate, automatic `KotlinJsIrLink` cache isolation across version/engine switches, multi-module `hotRunJs` HMR (`Remember` + `SaveableStateRegistry` + transitive `ProjectDependency` watching), `wasmJsViteDistribution`, and `verifyWebParity`.
+- **SPI-native CMP `1.13.0` core (`ui`, `ui-graphics`, `ui-skiko`):** Rebased onto upstream Compose Multiplatform `1.13.0`, using upstream `compose:ui:ui-text:1.13.0`, `foundation`, and `material3` unmodified (`0` files touched outside `core/compose/ui/{ui,ui-graphics,ui-skiko}/src/webMain/`). Core KLibs compile on Kotlin `2.4.20` and are verified with both Kotlin `2.4.20` and Kotlin `2.5.0` consumer apps.
+- **Browser Runtime Completeness:**
+  - Dynamic `LayoutDirection.Rtl` propagation (`<html dir>` observer, mirrored `RoundedCornerShape`, `dir="rtl"` / `unicode-bidi: isolate`) with physically invariant `direction: ltr` root coordinates.
+  - Browser `popstate` -> `NavigationEventDispatcher` (`WebBackNavigationEventInput`) with dialog/popup LIFO dismissal.
+  - `PlatformWindowInsets` (`safeDrawing`, `safeGestures`, `safeContent`) on top of CMP `1.13.0`'s `WebWindowInsetsManager` (`excluding`, value-change callbacks).
+  - `Tab`/`Shift+Tab`/`Escape` focus traversal across Compose focusables and embedded `HtmlElementView` / `WebElementView` nodes (`DomFocusController`).
+  - Multiline `DomParagraph` `LineMetrics`, `placeholderRects` (`InlineTextContent`, `\uFFFC` stripped), and `getLine*`/`getRangeForRect` queries.
+  - One-time dev-mode warnings (`DomDevDiagnostics`) for unsupported Canvas-only APIs (`drawVertices`, `RuntimeShader`, `ProgressiveBlurEffect`, `DragAndDropManager`).
+- **Light-DOM Testing, Security & Tooling:**
+  - Light-DOM overlay contract (`data-luta-overlay="dialog"|"popup"`, `role="dialog"`, `aria-modal="true"`, `shadowRoot === null`) aligned with `Parikshan`.
+  - Fail-fast CMP `1.13.*` minor-version mismatch guard in `luta-plugin` (`-Pluta.allowComposeVersionMismatch=true` escape hatch).
+  - Optional `luta-manifest.json` SHA-256 + SHA-384 SRI output on `wasmJsViteDistribution` (`emitAssetManifest` / `-Pluta.emitAssetManifest=true`).
+  - `DomComposeOwner.web.kt` modularized (`2,501` -> `1,687` lines) and tooling generators decoupled from `org.gradle.api.*` (ready for future standalone Kotlin Toolchain support once [`KTC-5949`](https://youtrack.jetbrains.com/issue/KTC-5949) lands).
+  - Automated Playwright **Chromium + WebKit + Firefox** CI matrix.
+
+## Previously Shipped (`v0.0.1` – `v0.0.3`, CMP `1.10.1`)
+
+- Native CSS Flexbox/Grid synthesis (`DomLayoutClassifier`), SVG paths/gradients/filters, `<clipPath>` scopes, decoupled elevation shadows, `FontFace` loading, synchronous click dispatch, `user-select: text`, `<form>`/`autocomplete` (36 `ContentType` tokens), `Optimization.Safe` / `Aggressive`, `validateWasmBinary`, multi-module `hotRunJs` HMR, `wasmJsViteDistribution`, and `verifyWebParity`.
 
 ---
 
 ## Validation Status
 
-### Automated 3-App Downstream Regression Gate (`0.0.3`)
-- Verified `luta-starter`, `compose-material-3-gallery`, and `now-in-cmp` on `0.0.3` with `0 B` `skiko.wasm`, `0` `<canvas>`, `0` `IrLinkageError`s, and `validateWasmBinary` `PASS`. See [Benchmarks](reference/benchmarks.md) and [Known Limitations](reference/known-limitations.md).
+### Automated Downstream Verification (`0.1.0`, CMP `1.13.0`)
+- Verified `Starter` (`983.1 KiB` / `343.4 KiB` gz, `-90.6%` vs. Canvas), `Playground` (`1.81 MiB` / `628.3 KiB` gz, `-84.0%`), `luta-starter` (`1.80 MiB` / `623.8 KiB` gz, `-84.0%`), `compose-material-3-gallery` (`5.00 MiB` / `1.50 MiB` gz, `-68.1%`), and `now-in-cmp` (`7.28 MiB` / `2.33 MiB` gz, `-57.5%`) with `0 B` `skiko.wasm`, `0` `<canvas>`, and `0` `IrLinkageError`s across Chromium, WebKit, and Firefox. See [Benchmarks](reference/benchmarks.md) and [Known Limitations](reference/known-limitations.md).
 
-### Near-Term Web App Completeness (`0.0.4`)
-- Dynamic `LayoutDirection.Rtl` propagation (including `<html dir="rtl">` and RTL drawers), `window.visualViewport` / safe-area `WindowInsets` (`imePadding()`), browser `popstate` -> `BackHandler` wiring, `Tab`/`Shift+Tab` keyboard focus traversal across Compose nodes and `WebElementView`, `Paragraph.web.kt` inline/multiline queries, and Playwright **WebKit + Firefox** CI checks alongside Chromium.
+---
 
-### Upstream Baseline Alignment (`0.1.0`)
-- Rebase `core/` onto Compose Multiplatform `1.13.0` (`Kotlin 2.4.20` KLibs verified across `2.4.20` and `2.5.0` consumer builds, `HtmlElementView` + `FocusGroupNode` wiring, and `KotlinBrowserBundler.NONE` / Build Tools API plugin support).
+## Planned Post-`0.1.0`
 
-### Phase 3: `$0` Edge/SSG-First SSR, Hydration & Route Splitting
-- Headless `webMain` `ServerDomComposeOwner` supporting static SSG and Edge/CDN `fetch` workers (`LutaHead`, `rememberSsrData` / `__LUTA_STATE__`, `ClientOnly` boundaries, optional Ktor JVM adapter) with in-place `[data-luta-node]` DOM hydration (`CLS = 0.00`), paired with lean public SSR entrypoints / Vite JS chunk splitting ahead of runtime Wasm module splitting, sub-`1.5 s` `hotRunJs`, and Engine Bundle Pruning toward `< 100 KiB`.
+- **Sub-Second `hotRunJs` Accelerator:** Configuration cache in Tooling API IPC, `per-file` JS IR granularity, and mtime-filtered Vite graph invalidation.
+- **Engine Bundle Pruning (`Optimization.Safe`):** Profile WasmGC symbols with Binaryen `wasm-opt --func-metrics` and prune unused upstream paths (current `Starter` shipped `.wasm` + `.js` is `343.4 KiB` gz on Kotlin `2.4.20`; primary `.wasm` on Kotlin `2.5.0` is `400.3 KiB` gz).
+- **SSR, Hydration & Route Splitting:** Headless `webMain` `ServerDomComposeOwner` for static SSG and Edge/CDN workers (`LutaHead`, `__LUTA_STATE__`, `ClientOnly`), in-place `[data-luta-node]` hydration (`CLS = 0.00`), and JS/route splitting.
+- **Kotlin `2.5.0` `KotlinBrowserBundler.NONE`:** Audit and test webpack-free opt-in against `luta-plugin`.
+- **Standalone Kotlin Toolchain / Amper Plugin:** Blocked upstream on [`KTC-5949`](https://youtrack.jetbrains.com/issue/KTC-5949) (per-target dependency substitution and exclusions).

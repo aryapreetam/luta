@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -129,7 +130,8 @@ fun PlaygroundApp() {
     var formPasswordFocused by remember { mutableStateOf(false) }
 
     val density = LocalDensity.current
-    var viewportWidthPx by remember { mutableIntStateOf(1024) }
+    val initialWidthPx = LocalWindowInfo.current.containerSize.width.takeIf { it > 0 } ?: 1024
+    var viewportWidthPx by remember { mutableIntStateOf(initialWidthPx) }
     val viewportWidthDp = with(density) { viewportWidthPx.toDp() }
     val isWide = viewportWidthDp >= 760.dp
     val canUseThreeColumns = viewportWidthDp >= 1040.dp
@@ -148,7 +150,7 @@ fun PlaygroundApp() {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .onSizeChanged { viewportWidthPx = it.width }
+            .onSizeChanged { if (it.width > 0) viewportWidthPx = it.width }
             .background(BgPage)
             .verticalScroll(rememberScrollState())
             .padding(horizontal = if (isWide) 28.dp else 16.dp, vertical = 24.dp),

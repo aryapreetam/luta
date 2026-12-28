@@ -4,13 +4,13 @@
 
 | Dependency | Supported Version |
 | :--- | :--- |
-| Compose Multiplatform | `1.10.1` |
-| Kotlin | `2.3.21` |
+| Compose Multiplatform | `1.13.0` (`1.13.*` patches) |
+| Kotlin | `2.4.20` or `2.5.0` (core KLibs compiled on `2.4.20`) |
 | JDK | `17+` |
-| Gradle | `8.x` / `9.x` (verified on `9.3.1`) |
+| Gradle | `8.14+` / `9.x` (Gradle-only; standalone Kotlin Toolchain / Amper blocked by [`KTC-5949`](https://youtrack.jetbrains.com/issue/KTC-5949)) |
 
 !!! warning "Compose Multiplatform Version Coupling"
-    Luta `0.0.3` targets **Compose Multiplatform `1.10.1`** and **Kotlin `2.3.21`**. Most standard UI and Material 3 projects on this configuration run with `Engine.DOM` (and can switch back via `-Pluta.engine=CANVAS` with zero `.kt` changes). Applying `0.0.3` to another Compose Multiplatform version logs a warning during resolution and can fail to link against upstream `runtime` / `foundation` KLibs. See [Known Limitations](../reference/known-limitations.md) for audited runtime scope; CMP `1.13` / Kotlin `2.5` support is tracked separately.
+    Luta `0.1.0` targets **Compose Multiplatform `1.13.0`** only (`1.10.x`, `1.11.x`, and `1.12.x` are not supported; `0.0.3` remains on Maven Central for CMP `1.10.1`). `luta-plugin` fails fast with a `GradleException` when a web configuration resolves another Compose Multiplatform minor version. Pass `-Pluta.allowComposeVersionMismatch=true` only to bypass the check with a warning during testing. See [Known Limitations](../reference/known-limitations.md) for audited runtime and toolchain scope.
 
 ---
 
@@ -36,7 +36,7 @@ dependencyResolutionManagement {
 ```
 
 !!! note "Repositories"
-    `io.github.aryapreetam.luta` is published on the [Gradle Plugin Portal](https://plugins.gradle.org/plugin/io.github.aryapreetam.luta), and `mavenCentral()` resolves the substituted Luta Compose UI web modules (`ui`, `ui-graphics`, `ui-text`). Keep `mavenCentral()` enabled in `dependencyResolutionManagement`.
+    `io.github.aryapreetam.luta` is published on the [Gradle Plugin Portal](https://plugins.gradle.org/plugin/io.github.aryapreetam.luta), and `mavenCentral()` resolves the substituted Luta Compose UI web modules (`ui`, `ui-graphics`, `ui-skiko`). Upstream `compose:ui:ui-text:1.13.0` is used unmodified. Keep `mavenCentral()` enabled in `dependencyResolutionManagement`.
 
 ---
 
@@ -52,10 +52,10 @@ Choose the setup matching your project layout:
     import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 
     plugins {
-      kotlin("multiplatform") version "2.3.21"
-      id("org.jetbrains.compose") version "1.10.1"
-      id("org.jetbrains.kotlin.plugin.compose") version "2.3.21"
-      id("io.github.aryapreetam.luta") version "0.0.3"
+      kotlin("multiplatform") version "2.5.0" // or "2.4.20"
+      id("org.jetbrains.compose") version "1.13.0"
+      id("org.jetbrains.kotlin.plugin.compose") version "2.5.0" // match kotlin version
+      id("io.github.aryapreetam.luta") version "0.1.0"
     }
 
     kotlin {
@@ -77,9 +77,9 @@ Choose the setup matching your project layout:
 
       sourceSets {
         commonMain.dependencies {
-          implementation(compose.runtime)
-          implementation(compose.foundation)
-          implementation(compose.ui)
+          implementation("org.jetbrains.compose.runtime:runtime:1.13.0")
+          implementation("org.jetbrains.compose.foundation:foundation:1.13.0")
+          implementation("org.jetbrains.compose.ui:ui:1.13.0")
         }
       }
     }
@@ -94,7 +94,7 @@ Choose the setup matching your project layout:
     ```kotlin
     plugins {
       // Declare once at root without applying to the root project itself
-      id("io.github.aryapreetam.luta") version "0.0.3" apply false
+      id("io.github.aryapreetam.luta") version "0.1.0" apply false
     }
 
     subprojects {
@@ -112,5 +112,5 @@ Choose the setup matching your project layout:
 
 When your KMP module also declares `androidTarget()`, `jvm()`, or `ios*()` targets, Luta scopes its dependency rules strictly to web configurations (`wasmJs*`, `js*`, custom JS/Wasm target names, and `*skiko*wasm*`):
 
-- **Web targets (`wasmJs`, `js`):** Excludes `org.jetbrains.skiko`, substitutes `org.jetbrains.compose.ui:{ui,ui-graphics,ui-text}` with `io.github.aryapreetam.luta:*:0.0.3`, configures Binaryen `Optimization.Safe` (default), runs `validateWasmBinary`, and disables `unpackSkikoWasmRuntime`.
+- **Web targets (`wasmJs`, `js`):** Excludes `org.jetbrains.skiko`, substitutes `org.jetbrains.compose.ui:{ui,ui-graphics,ui-skiko}` with `io.github.aryapreetam.luta:*:0.1.0` (leaving `ui-text` upstream), enforces CMP `1.13.*` compatibility, configures Binaryen `Optimization.Safe` (default), runs `validateWasmBinary`, and disables `unpackSkikoRuntimeFor*`.
 - **Android, iOS, Desktop (`jvm`), common metadata:** Completely untouched and resolved from upstream JetBrains Compose Multiplatform.

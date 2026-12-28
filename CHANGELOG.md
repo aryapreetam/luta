@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.0] - 2026-12-28
+
+### Changed
+- **Compose Multiplatform `1.13.0` baseline (breaking):** Upgraded web engine target from CMP `1.10.1` to **`1.13.0`**. Core web KLibs compile on Kotlin `2.4.20` and run with both Kotlin `2.4.20` and Kotlin `2.5.0` apps (`1.10.x`–`1.12.x` are unsupported in `0.1.0`; stay on `0.0.3` for `1.10.1`).
+- **SPI module split:** Substituted web modules changed from `{ui, ui-graphics, ui-text}` to **`{ui, ui-graphics, ui-skiko}`**; upstream `compose:ui:ui-text:1.13.0` is now used unmodified via `PlatformTextRegistry`.
+
+### Added
+- **Browser runtime completeness:**
+  - Dynamic `LayoutDirection.Rtl` support (`LocalLayoutDirection`, `<html dir>` observer, mirrored `RoundedCornerShape`, `dir="rtl"` text spans).
+  - Browser `popstate` back navigation wired to `NavigationEventDispatcher` (with `Dialog`/`Popup` LIFO dismissal and `Escape` fallback).
+  - `PlatformWindowInsets` (`safeDrawing`, `safeGestures`, `safeContent`, `ime`) over CMP `1.13.0`'s `WebWindowInsetsManager`.
+  - Keyboard `Tab` / `Shift+Tab` / `Escape` focus traversal across Compose nodes and `HtmlElementView` / `WebElementView`.
+  - Multiline `Paragraph` layout queries and `InlineTextContent` (`placeholderRects`) support.
+  - Light-DOM overlay attributes on `Dialog` and `Popup` (`data-luta-overlay`, `role="dialog"`, `aria-modal="true"`) and one-time dev-mode warnings for unsupported Canvas-only APIs (`drawVertices`, `RuntimeShader`, `ProgressiveBlurEffect`, `DragAndDropManager`).
+- **Gradle plugin (`luta-plugin`):**
+  - Fail-fast CMP `1.13.*` minor-version mismatch check (overrideable via `-Pluta.allowComposeVersionMismatch=true`).
+  - Optional `luta-manifest.json` SHA-256 + SHA-384 SRI output on `wasmJsViteDistribution` (`luta { emitAssetManifest.set(true) }` or `-Pluta.emitAssetManifest=true`).
+
 ## [0.0.3] - 2026-12-09
 
 ### Added

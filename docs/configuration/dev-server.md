@@ -45,4 +45,4 @@ This disables `hotRunJs`, `hotRunWasm`, and dev IR build-cache overrides while p
 
 ## E2E Testability (`data-testid`)
 
-Any composable annotated with `Modifier.testTag("login_button")` emits `data-testid="login_button"` directly onto its rendered HTML element, making Playwright, Cypress, and Parikshan selectors work against real DOM nodes without accessibility-tree workarounds.
+Any composable annotated with `Modifier.testTag("login_button")` emits `data-testid="login_button"` directly onto its rendered HTML element, making Playwright, Cypress, and Parikshan selectors work against real light-DOM nodes (`[data-luta-viewport="true"]` with `shadowRoot === null`, dialogs marked with `data-luta-overlay="dialog"`, `role="dialog"`, and `aria-modal="true"`) without accessibility-tree workarounds.

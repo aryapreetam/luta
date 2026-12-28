@@ -1,6 +1,6 @@
 # Gradle Plugin DSL
 
-Applying `id("io.github.aryapreetam.luta") version "0.0.3"` requires no configuration block for default behavior (`Engine.DOM`, `Optimization.Safe`, `ReloadMode.HMR`, port `5173`, Vite `8.3.4`).
+Applying `id("io.github.aryapreetam.luta") version "0.1.0"` requires no configuration block for default behavior (`Engine.DOM`, `Optimization.Safe`, `emitAssetManifest = false`, `ReloadMode.HMR`, port `5173`, Vite `8.3.4`).
 
 ## Full Configuration Example
 
@@ -15,6 +15,9 @@ luta {
 
   // Production Wasm optimization policy: Optimization.Safe (default) or Optimization.Aggressive
   optimization.set(Optimization.Safe)
+
+  // Optional — emit luta-manifest.json with SHA-256 and SHA-384 SRI digests on wasmJsViteDistribution
+  emitAssetManifest.set(false)
 
   // Optional — valid only when engine is Engine.DOM
   devServer {
@@ -31,7 +34,7 @@ luta {
 
 | Value | Behavior |
 | :--- | :--- |
-| `Engine.DOM` *(default)* | Excludes `org.jetbrains.skiko` on web configurations, substitutes `ui`, `ui-graphics`, and `ui-text` with Luta's DOM engine artifacts, disables `unpackSkikoWasmRuntime`, enables ES modules on JS targets, and registers Vite tasks. |
+| `Engine.DOM` *(default)* | Excludes `org.jetbrains.skiko` on web configurations, substitutes `ui`, `ui-graphics`, and `ui-skiko` with Luta's DOM engine artifacts (leaving upstream `ui-text` unmodified), enforces CMP `1.13.*` compatibility, disables `unpackSkikoRuntimeFor*`, enables ES modules on JS targets, and registers Vite tasks. |
 | `Engine.CANVAS` | Disables Luta substitution and task registration, retaining upstream Compose Multiplatform Skia Canvas rendering. |
 
 !!! warning "Invalid Combination"
@@ -54,6 +57,10 @@ Valid only when `engine` is `Engine.DOM` (overrideable on CLI via `-Pluta.optimi
 | `Optimization.Safe` *(default)* | Strips `--fast-math`, `-ffm`, `--traps-never-happen`, and `-tnh` from `compileProductionExecutableKotlinWasmJsOptimize` so strict IEEE 754 floating-point semantics and runtime traps are preserved alongside WasmGC dead-code elimination. |
 | `Optimization.Aggressive` | Retains all upstream Kotlin/Wasm Binaryen passes and appends `--strip-producers` and `--converge` for minimum `.wasm` payload size. |
 
+### `luta.emitAssetManifest` (`Property<Boolean>`)
+
+Valid only when `engine` is `Engine.DOM` (default `false`; overrideable on CLI via `-Pluta.emitAssetManifest=true|false`). When enabled, `wasmJsViteDistribution` writes `luta-manifest.json` (`schemaVersion: 1`, `algorithm: "sha384"`, POSIX-sorted asset paths with `sizeBytes`, lowercase hex `sha256`, and `integrity: "sha384-..."`, excluding itself).
+
 ### `luta.devServer.port` & `luta.devServer.viteVersion`
 
 - `port`: Preferred localhost port for Vite (default `5173`). Automatically picks a free port if occupied.
@@ -69,7 +76,7 @@ Valid only when `engine` is `Engine.DOM` (overrideable on CLI via `-Pluta.optimi
 | `hotRunWasm` | `wasmJs` | Continuous `.kt` watcher + Vite 8 server with full page reload on recompile. |
 | `wasmJsViteRun` | `wasmJs` | Serves development Wasm output via Vite 8 without file watching. |
 | `wasmJsViteDistribution` | `wasmJs` | Bundles Binaryen-optimized production Wasm output (`productionExecutable/optimized`) via Vite 8 + Rolldown after running `validateWasmBinary`. |
-| `validateWasmBinary` | `wasmJs` | Verifies production `.wasm` bytecode, `memory`/`_start` exports, `*.import-object.mjs` closure via Node V8, and `0 B` Skiko artifacts. |
+| `validateWasmBinary` | `wasmJs` | Verifies production `.wasm` bytecode, `_start` (and optional WasmGC `memory`) exports, `*.import-object.mjs` closure via Node V8, and `0 B` Skiko artifacts. |
 | `verifyWebParity` | `js`, `wasmJs` | Runs JS and Wasm outputs in headless Chromium and compares DOM tree, bounding boxes, computed styles, ARIA attributes, and rendered pixels. |
 
 All registered tasks are compatible with Gradle Configuration Cache.
@@ -115,7 +122,13 @@ For local core engine development, override the substituted core group or versio
 ```bash
 ./gradlew wasmJsBrowserDistribution \
   -Pluta.coreGroup=io.github.aryapreetam.luta \
-  -Pluta.coreVersion=0.0.3
+  -Pluta.coreVersion=0.1.0
 ```
 
 When `luta.coreVersion` ends with `-SNAPSHOT`, Luta sets `cacheChangingModulesFor(0, "seconds")` on web configurations.
+
+To bypass the fail-fast Compose Multiplatform `1.13.*` mismatch check (downgrading the `GradleException` to a warning) when testing pre-release or patched CMP artifacts:
+
+```bash
+./gradlew wasmJsBrowserDistribution -Pluta.allowComposeVersionMismatch=true
+```

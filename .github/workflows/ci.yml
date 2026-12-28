@@ -155,6 +155,16 @@ jobs:
       - name: Run Web E2E Suite (Playground + Input Matrix + CSS Layout/CSP + Prod Wasm Compliance across Chromium/WebKit/Firefox)
         run: node scripts/verify-web-e2e.mjs --phase2 --prod-wasm --browsers chromium,webkit,firefox
 
+      - name: Verify Kotlin 2.5.0 Engine.DOM Smoke (Starter + Zero-Skiko)
+        run: |
+          ./gradlew :samples:starter:wasmJsBrowserDistribution -PcmpProfile=1.13-k25 --max-workers=1 --no-parallel --no-configuration-cache
+          SKIKO=$(find samples/starter/build/dist -name "skiko.wasm")
+          if [ -n "$SKIKO" ]; then
+            echo "Error: skiko.wasm leaked into Kotlin 2.5.0 distribution: $SKIKO"
+            exit 1
+          fi
+          echo "Verified Kotlin 2.5.0 Engine.DOM starter build and 0 B skiko.wasm"
+
       - name: Upload Web Parity Reports
         if: always()
         uses: actions/upload-artifact@v4

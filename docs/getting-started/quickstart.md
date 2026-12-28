@@ -6,7 +6,7 @@ Run a Compose Multiplatform web app rendered to native HTML DOM (`0 B` `skiko.wa
 
 ## 1. Clone or Use the `luta-starter` Template
 
-[`aryapreetam/luta-starter`](https://github.com/aryapreetam/luta-starter) is a pre-configured Android + iOS + Desktop + Web (`wasmJs` + `js`) repository pinned to Kotlin `2.3.21` and Compose Multiplatform `1.10.1` ([live DOM](https://aryapreetam.github.io/luta-starter/) · [Canvas baseline](https://aryapreetam.github.io/luta-starter/canvas/)).
+[`aryapreetam/luta-starter`](https://github.com/aryapreetam/luta-starter) is a pre-configured Android + iOS + Desktop + Web (`wasmJs` + `js`) repository pinned to Kotlin `2.5.0` and Compose Multiplatform `1.13.0` ([live DOM](https://aryapreetam.github.io/luta-starter/) · [Canvas baseline](https://aryapreetam.github.io/luta-starter/canvas/)).
 
 On GitHub, click **Use this template → Create a new repository** (or clone `https://github.com/aryapreetam/luta-starter.git` directly):
 
@@ -66,12 +66,12 @@ The template app mounts inside VS Code Simple Browser over real HTML DOM nodes. 
 ## 3. Add Luta to a New Compose Multiplatform Wizard Project
 
 1. Generate a project at [Compose Multiplatform Wizard](https://terrakok.github.io/Compose-Multiplatform-Wizard/) with **Web (`Wasm` and `JS`)** enabled.
-2. In `gradle/libs.versions.toml`, pin Kotlin and Compose Multiplatform to the versions targeted by Luta `0.0.3`:
+2. In `gradle/libs.versions.toml`, pin Kotlin and Compose Multiplatform to the versions targeted by Luta `0.1.0` (`2.4.20` or `2.5.0` for Kotlin, `1.13.0` for Compose Multiplatform):
 
     ```toml
     [versions]
-    kotlin = "2.3.21"
-    compose = "1.10.1"
+    kotlin = "2.5.0" # or "2.4.20"
+    compose = "1.13.0"
     ```
 
 3. Verify `mavenCentral()` is present in `settings.gradle.kts` under both `pluginManagement` and `dependencyResolutionManagement` (see [Installation](installation.md)), then apply the Luta plugin in `composeApp/build.gradle.kts` and sync Gradle:
@@ -79,7 +79,7 @@ The template app mounts inside VS Code Simple Browser over real HTML DOM nodes. 
     ```kotlin
     plugins {
       // ...existing multiplatform, compose, android/desktop plugins...
-      id("io.github.aryapreetam.luta") version "0.0.3"
+      id("io.github.aryapreetam.luta") version "0.1.0"
     }
     ```
 
