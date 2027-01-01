@@ -139,6 +139,9 @@ jobs:
           npm install --no-audit --no-fund --prefix "$HOME/.luta/tools/playwright-core-${{ env.PLAYWRIGHT_VERSION }}" "playwright-core@${{ env.PLAYWRIGHT_VERSION }}"
           "$HOME/.luta/tools/playwright-core-${{ env.PLAYWRIGHT_VERSION }}/node_modules/.bin/playwright-core" install chromium webkit firefox --with-deps
 
+      - name: Audit Upstream Owner / OwnedLayer / Focus Contract
+        run: python3 scripts/audit-owner-contract.py
+
       - name: Run Automated JS vs Wasm Parity Gate
         run: ./gradlew :samples:starter:verifyWebParity :samples:playground:verifyWebParity :tests:web-e2e:verifyWebParity --no-configuration-cache
 

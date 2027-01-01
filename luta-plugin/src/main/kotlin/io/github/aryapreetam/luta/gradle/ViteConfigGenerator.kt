@@ -524,11 +524,23 @@ $publicDirLine
 
         if (templateHtml != null) {
             val original = templateHtml.readText()
-            val scriptRegex = Regex("""<script[^>]*src=["'][^"']*["'][^>]*></script>""", RegexOption.IGNORE_CASE)
-            val quotedScript = java.util.regex.Matcher.quoteReplacement(entryScript)
-            val updated = if (scriptRegex.containsMatchIn(original)) {
-                scriptRegex.replace(original, quotedScript)
+            val scriptRegex = Regex("""<script\b[^>]*\bsrc=["']([^"']+)["'][^>]*>\s*</script>""", RegexOption.IGNORE_CASE)
+            val matches = scriptRegex.findAll(original).toList()
+            val targetMatch = matches.lastOrNull { match ->
+                val src = match.groupValues[1].lowercase()
+                !src.startsWith("http://") &&
+                    !src.startsWith("https://") &&
+                    !src.startsWith("//") &&
+                    !src.contains("coi-serviceworker") &&
+                    !src.contains("service-worker") &&
+                    !src.contains("sw-register") &&
+                    !src.endsWith("/sw.js") &&
+                    src != "sw.js"
+            }
+            val updated = if (targetMatch != null) {
+                original.replaceRange(targetMatch.range, entryScript)
             } else if (original.contains("</body>", ignoreCase = true)) {
+                val quotedScript = java.util.regex.Matcher.quoteReplacement(entryScript)
                 original.replace(Regex("</body>", RegexOption.IGNORE_CASE), "    $quotedScript\n</body>")
             } else {
                 original + "\n" + entryScript

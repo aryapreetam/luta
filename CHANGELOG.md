@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.1] - 2027-01-01
+
+### Fixed
+- **Mobile touch & scrolling:** Fixed unresponsive touch scrolling, tap accuracy, sticky touch hover, full-viewport tap highlights, and accidental text selection on touchscreens.
+- **Mobile viewport & PWA insets:** Fixed bottom navigation bars being clipped during mobile browser toolbar/keyboard transitions and automatically activated safe-area insets for `viewport-fit=cover` and standalone PWAs.
+- **Animations & frame rate:** Fixed `Modifier.animateItem()` and explicit `GraphicsLayer` animations freezing at `opacity: 0`, and eliminated full-tree redraws that slowed animated indicators (e.g., loading spinners) on mobile.
+- **Hit-testing, dialogs & images:** Prevented scrolled-off clipped items from stealing taps behind app bars, fixed modal `Dialog` backdrop ghost taps and keyboard/wheel leaks, and fixed `ContentScale.Crop` image clipping.
+- **Mobile IME & strict CSP fonts:** Prevented iOS Safari `< 16px` input auto-zoom, improved Android virtual keyboard deletion/replacement, and switched webfont loading to strict-CSP-safe `Uint8Array` buffers.
+
+### Added
+- **Rich text & clipping:** Support for `AnnotatedString` `SpanStyle` / `LinkAnnotation` runs, gradient `Brush` text, and general `ClipOp.Difference` clipping.
+- **Platform runtime & PWA docs:** Added `LocalLifecycleOwner`, floating text toolbar (`LocalTextToolbar`), haptic feedback, `prefers-reduced-motion`, `Modifier.keepScreenOn`, and the [Mobile Web & PWA guide](docs/guides/pwa.md).
+
 ## [0.1.0] - 2026-12-28
 
 ### Changed

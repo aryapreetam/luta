@@ -17,7 +17,7 @@ read_toml_version() {
 LIB_GROUP="$(read_gradle_prop libGroup)"
 COMPOSE_VERSION="$(read_toml_version compose)"
 TARGET_VERSION="$(read_gradle_prop libVersion || true)"
-TARGET_VERSION="${TARGET_VERSION:-0.1.0-SNAPSHOT}"
+TARGET_VERSION="${TARGET_VERSION:-0.1.1-SNAPSHOT}"
 SKIP_CORE=0
 SKIP_PLUGIN=0
 

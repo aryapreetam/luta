@@ -6,13 +6,13 @@
 
 ## 1. Coordinates & Compatibility
 
-- **Gradle Plugin:** `id("io.github.aryapreetam.luta") version "0.1.0"` (`io.github.aryapreetam.luta:luta-gradle-plugin:0.1.0` + `.gradle.plugin` marker on Maven Central)
+- **Gradle Plugin:** `id("io.github.aryapreetam.luta") version "0.1.1"` (`io.github.aryapreetam.luta:luta-gradle-plugin:0.1.1` + `.gradle.plugin` marker on Maven Central)
 - **Substituted Web Engine Modules (automatic):**
-  - `io.github.aryapreetam.luta:ui:0.1.0` (`ui-wasm-js`, `ui-js`)
-  - `io.github.aryapreetam.luta:ui-graphics:0.1.0` (`ui-graphics-wasm-js`, `ui-graphics-js`)
-  - `io.github.aryapreetam.luta:ui-skiko:0.1.0` (`ui-skiko-wasm-js`, `ui-skiko-js`)
+  - `io.github.aryapreetam.luta:ui:0.1.1` (`ui-wasm-js`, `ui-js`)
+  - `io.github.aryapreetam.luta:ui-graphics:0.1.1` (`ui-graphics-wasm-js`, `ui-graphics-js`)
+  - `io.github.aryapreetam.luta:ui-skiko:0.1.1` (`ui-skiko-wasm-js`, `ui-skiko-js`)
   - Upstream `org.jetbrains.compose.ui:ui-text:1.13.0` is used unmodified via `PlatformTextRegistry`.
-- **Required Toolchain:** Compose Multiplatform `1.13.0` (`1.13.*` only; `1.10.x`/`1.11.x`/`1.12.x` unsupported in `0.1.0`, use `0.0.3` for `1.10.1`), Kotlin `2.4.20` or `2.5.0` (core KLibs compiled on `2.4.20`), JDK `17+`, Gradle `8.14+` / `9.x`. Gradle-only (`KTC-5949`).
+- **Required Toolchain:** Compose Multiplatform `1.13.0` (`1.13.*` only; `1.10.x`/`1.11.x`/`1.12.x` unsupported in `0.1.x`, use `0.0.3` for `1.10.1`), Kotlin `2.4.20` or `2.5.0` (core KLibs compiled on `2.4.20`), JDK `17+`, Gradle `8.14+` / `9.x`. Gradle-only (`KTC-5949`).
 
 ---
 
@@ -46,7 +46,7 @@ plugins {
   kotlin("multiplatform") version "2.5.0" // or "2.4.20"
   id("org.jetbrains.compose") version "1.13.0"
   id("org.jetbrains.kotlin.plugin.compose") version "2.5.0" // match kotlin version
-  id("io.github.aryapreetam.luta") version "0.1.0"
+  id("io.github.aryapreetam.luta") version "0.1.1"
 }
 
 kotlin {
@@ -101,5 +101,5 @@ CLI overrides: `-Pluta.engine=DOM|CANVAS`, `-Pluta.optimization=Safe|Aggressive`
 - `./gradlew wasmJsViteRun` — Static Vite 8 serve of dev Wasm output without file watching.
 - `./gradlew wasmJsBrowserDistribution` / `./gradlew wasmJsViteDistribution` — Run `validateWasmBinary` and bundle production Wasm with `0 B` `skiko.wasm` (pass `-Pluta.engine=CANVAS` to build an upstream Skiko Canvas baseline without modifying Gradle files).
 - `./gradlew verifyWebParity` — Headless Chromium DOM/rect/computed-style/pixel gate comparing JS and Wasm outputs.
-- Runtime capabilities in `0.1.0`: CSS `display: flex`/`grid` classification (`<= 0.1px` `translate3d` fallback), `LayoutDirection.Rtl` (`<html dir>` + mirrored shapes + `dir="rtl"`), `PlatformWindowInsets` (`safeDrawing`/`safeGestures`/`safeContent`/`ime`), `popstate` -> `NavigationEventDispatcher` (dialog/popup LIFO), `Tab`/`Shift+Tab`/`Escape` focus traversal across Compose nodes and `HtmlElementView`/`WebElementView`, multiline `DomParagraph` + `placeholderRects`, `<form data-luta-form="true" novalidate>` with 36 `ContentType` `autocomplete` tokens, light-DOM overlays (`data-luta-overlay`, `role="dialog"`, `aria-modal="true"`), and one-time dev-mode warnings (`DomDevDiagnostics`).
-- Unsupported in `0.1.0`: CMP `1.10.x`/`1.11.x`/`1.12.x`, standalone Kotlin Toolchain / Amper (`KTC-5949`), `drawVertices`, `RuntimeShader`, `ImageShader`, `ProgressiveBlurEffect`, `WebGLRenderTarget`, `dragAndDropManager`, `rootForTest`/`ComposeUiTest`, SSR/hydration, and untested `KotlinBrowserBundler.NONE`. See `docs/reference/known-limitations.md`.
+- Runtime capabilities in `0.1.1`: CSS `display: flex`/`grid` classification (`<= 0.1px` `translate3d` fallback), multi-touch/hybrid input (`pointerId`, `PointerType`, `PointerButtons`, `getCoalescedEvents()`, `RootScrollObserver`), mobile dynamic viewport clamping (`inset: 0`) & PWA safe-area insets, live explicit `GraphicsLayer` animations (`Modifier.animateItem()`, `rememberGraphicsLayer()`, `DrawScope.drawLayer()`), unified single-RAF dirty-subtree scheduler, `AnnotatedString` `SpanStyle`/`LinkAnnotation`/`Brush` text & `InlineTextContent` (`placeholderRects`), general `ClipOp.Difference` SVG `<mask>` cutouts, `LayoutDirection.Rtl`, `popstate` -> `NavigationEventDispatcher` (dialog/popup LIFO), bidirectional `Tab`/`Shift+Tab`/`Escape` focus traversal across Compose nodes and `HtmlElementView`/`WebElementView`, `<form data-luta-form="true" novalidate>` with 36 `ContentType` `autocomplete` tokens + mobile IME hardening, light-DOM overlays (`data-luta-overlay`, `role="dialog"`, `aria-modal="true"`), and one-time dev-mode warnings (`DomDevDiagnostics`).
+- Unsupported in `0.1.1`: CMP `1.10.x`/`1.11.x`/`1.12.x`, standalone Kotlin Toolchain / Amper (`KTC-5949`), `drawVertices`, `RuntimeShader`, `ImageShader`, `CompositeShader`, `saveLayer` non-`SrcOver` blend modes/color filters, `Paint` blur mask filters, `ProgressiveBlurEffect`, `WebGLRenderTarget`, `dragAndDropManager`, `rootForTest`/`ComposeUiTest`, SSR/hydration, and untested `KotlinBrowserBundler.NONE`. See `docs/reference/known-limitations.md`.

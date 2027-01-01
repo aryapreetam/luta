@@ -3,6 +3,7 @@ package io.github.aryapreetam.luta.gradle
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -583,6 +584,53 @@ class LutaPluginUnitTest {
             assertTrue(text.contains(""""integrity": "${expectedSri(aFile)}""""))
             assertTrue(text.contains(""""sha256": "${expectedSha256(bFile)}""""))
             assertTrue(text.contains(""""integrity": "${expectedSri(bFile)}""""))
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `ViteConfigGenerator generateIndexHtml preserves PWA and COI scripts while replacing app bundle script`() {
+        val tempDir = Files.createTempDirectory("luta-vite-html-test").toFile()
+        try {
+            val resourcesDir = tempDir.resolve("resources").apply { mkdirs() }
+            resourcesDir.resolve("index.html").writeText(
+                """
+                <!DOCTYPE html>
+                <html lang="en">
+                <head>
+                    <meta charset="UTF-8">
+                    <link rel="manifest" href="manifest.webmanifest">
+                    <script src="coi-serviceworker.js"></script>
+                    <script src="https://example.com/analytics.js"></script>
+                </head>
+                <body>
+                    <div id="root"></div>
+                    <script src="sw-register.js"></script>
+                    <script src="nowinandroid.js"></script>
+                </body>
+                </html>
+                """.trimIndent()
+            )
+            val entryFile = tempDir.resolve("dist/app.mjs").apply {
+                parentFile.mkdirs()
+                writeText("export {};")
+            }
+            val outputHtml = tempDir.resolve("out/index.html")
+            ViteConfigGenerator.generateIndexHtml(
+                outputHtmlFile = outputHtml,
+                resourcesDir = resourcesDir,
+                entryFile = entryFile,
+                projectName = "nowinandroid",
+                enableHmr = false,
+            )
+            val html = outputHtml.readText()
+            assertTrue(html.contains("""<script src="coi-serviceworker.js"></script>"""), "Expected coi-serviceworker.js preserved:\n$html")
+            assertTrue(html.contains("""<script src="https://example.com/analytics.js"></script>"""), "Expected external script preserved:\n$html")
+            assertTrue(html.contains("""<script src="sw-register.js"></script>"""), "Expected sw-register.js preserved:\n$html")
+            assertFalse(html.contains("""nowinandroid.js"""), "Expected app bundle script replaced:\n$html")
+            val moduleScriptCount = Regex("""<script type="module" src="/@fs""").findAll(html).count()
+            assertEquals(1, moduleScriptCount, "Expected strictly 1 generated entry script:\n$html")
         } finally {
             tempDir.deleteRecursively()
         }
