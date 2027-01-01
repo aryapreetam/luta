@@ -31,8 +31,8 @@
 
 ## Validation Status
 
-### Automated Downstream Verification (`0.1.0`, CMP `1.13.0`)
-- Verified `Starter` (`983.1 KiB` / `343.4 KiB` gz, `-90.6%` vs. Canvas), `Playground` (`1.81 MiB` / `628.3 KiB` gz, `-84.0%`), `luta-starter` (`1.80 MiB` / `623.8 KiB` gz, `-84.0%`), `compose-material-3-gallery` (`5.00 MiB` / `1.50 MiB` gz, `-68.1%`), and `now-in-cmp` (`7.28 MiB` / `2.33 MiB` gz, `-57.5%`) with `0 B` `skiko.wasm`, `0` `<canvas>`, and `0` `IrLinkageError`s across Chromium, WebKit, and Firefox. See [Benchmarks](reference/benchmarks.md) and [Known Limitations](reference/known-limitations.md).
+### Automated Downstream Verification (`0.1.1`, CMP `1.13.0`)
+- Verified `Starter`, `Playground`, `luta-starter`, `compose-material-3-gallery`, and `now-in-cmp` with `0 B` `skiko.wasm`, `0` `<canvas>`, and `0` `IrLinkageError`s across Desktop and Mobile Chromium, WebKit, and Firefox (with `0.1.0` CMP `1.13.0` payload/Web Vitals baselines preserved in [Benchmarks](reference/benchmarks.md)). See [Known Limitations](reference/known-limitations.md).
 
 ---
 
