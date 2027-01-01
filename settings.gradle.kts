@@ -43,7 +43,7 @@ dependencyResolutionManagement {
                 "1.10" -> {
                     val engine = providers.gradleProperty("luta.engine").orNull?.trim()?.uppercase()
                     if (engine != "CANVAS") {
-                        error("cmpProfile='$cmpProfile' is only supported with -Pluta.engine=CANVAS (Luta 0.1.0 web core targets CMP 1.13.0).")
+                        error("cmpProfile='$cmpProfile' is only supported with -Pluta.engine=CANVAS (Luta 0.1.x web core targets CMP 1.13.0).")
                     }
                     version("kotlin", "2.3.21")
                     version("compose", "1.10.1")
