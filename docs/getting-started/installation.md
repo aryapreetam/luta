@@ -10,7 +10,7 @@
 | Gradle | `8.14+` / `9.x` (Gradle-only; standalone Kotlin Toolchain / Amper blocked by [`KTC-5949`](https://youtrack.jetbrains.com/issue/KTC-5949)) |
 
 !!! warning "Compose Multiplatform Version Coupling"
-    Luta `0.1.0` targets **Compose Multiplatform `1.13.0`** only (`1.10.x`, `1.11.x`, and `1.12.x` are not supported; `0.0.3` remains on Maven Central for CMP `1.10.1`). `luta-plugin` fails fast with a `GradleException` when a web configuration resolves another Compose Multiplatform minor version. Pass `-Pluta.allowComposeVersionMismatch=true` only to bypass the check with a warning during testing. See [Known Limitations](../reference/known-limitations.md) for audited runtime and toolchain scope.
+    Luta `0.1.1` targets **Compose Multiplatform `1.13.0`** only (`1.10.x`, `1.11.x`, and `1.12.x` are not supported; `0.0.3` remains on Maven Central for CMP `1.10.1`). `luta-plugin` fails fast with a `GradleException` when a web configuration resolves another Compose Multiplatform minor version. Pass `-Pluta.allowComposeVersionMismatch=true` only to bypass the check with a warning during testing. See [Known Limitations](../reference/known-limitations.md) for audited runtime and toolchain scope.
 
 ---
 
@@ -55,7 +55,7 @@ Choose the setup matching your project layout:
       kotlin("multiplatform") version "2.5.0" // or "2.4.20"
       id("org.jetbrains.compose") version "1.13.0"
       id("org.jetbrains.kotlin.plugin.compose") version "2.5.0" // match kotlin version
-      id("io.github.aryapreetam.luta") version "0.1.0"
+      id("io.github.aryapreetam.luta") version "0.1.1"
     }
 
     kotlin {
@@ -94,7 +94,7 @@ Choose the setup matching your project layout:
     ```kotlin
     plugins {
       // Declare once at root without applying to the root project itself
-      id("io.github.aryapreetam.luta") version "0.1.0" apply false
+      id("io.github.aryapreetam.luta") version "0.1.1" apply false
     }
 
     subprojects {
@@ -112,5 +112,5 @@ Choose the setup matching your project layout:
 
 When your KMP module also declares `androidTarget()`, `jvm()`, or `ios*()` targets, Luta scopes its dependency rules strictly to web configurations (`wasmJs*`, `js*`, custom JS/Wasm target names, and `*skiko*wasm*`):
 
-- **Web targets (`wasmJs`, `js`):** Excludes `org.jetbrains.skiko`, substitutes `org.jetbrains.compose.ui:{ui,ui-graphics,ui-skiko}` with `io.github.aryapreetam.luta:*:0.1.0` (leaving `ui-text` upstream), enforces CMP `1.13.*` compatibility, configures Binaryen `Optimization.Safe` (default), runs `validateWasmBinary`, and disables `unpackSkikoRuntimeFor*`.
+- **Web targets (`wasmJs`, `js`):** Excludes `org.jetbrains.skiko`, substitutes `org.jetbrains.compose.ui:{ui,ui-graphics,ui-skiko}` with `io.github.aryapreetam.luta:*:0.1.1` (leaving `ui-text` upstream), enforces CMP `1.13.*` compatibility, configures Binaryen `Optimization.Safe` (default), runs `validateWasmBinary`, and disables `unpackSkikoRuntimeFor*`.
 - **Android, iOS, Desktop (`jvm`), common metadata:** Completely untouched and resolved from upstream JetBrains Compose Multiplatform.

@@ -63,7 +63,7 @@ In your Compose Multiplatform module's `build.gradle.kts` (or across all KMP sub
 
 ```kotlin
 plugins {
-  id("io.github.aryapreetam.luta") version "0.1.0"
+  id("io.github.aryapreetam.luta") version "0.1.1"
 }
 ```
 
@@ -156,16 +156,17 @@ luta {
 
 ---
 
-## Current Scope & Limitations (`0.1.0`)
+## Current Scope & Limitations (`0.1.1`)
 
-- **Compose Multiplatform version coupling:** `0.1.0` targets **Compose Multiplatform `1.13.0`** (core web KLibs compiled on Kotlin `2.4.20`, verified with both Kotlin `2.4.20` and Kotlin `2.5.0` apps on JDK `17+` and Gradle `8.14+` / `9.x`). Compose Multiplatform `1.10.x`, `1.11.x`, and `1.12.x` are not supported in `0.1.0` (`0.0.3` remains on Maven Central for CMP `1.10.1`). `luta-plugin` fails fast on minor-version mismatches unless `-Pluta.allowComposeVersionMismatch=true` is passed.
+- **Compose Multiplatform version coupling:** `0.1.1` targets **Compose Multiplatform `1.13.0`** (core web KLibs compiled on Kotlin `2.4.20`, verified with both Kotlin `2.4.20` and Kotlin `2.5.0` apps on JDK `17+` and Gradle `8.14+` / `9.x`). Compose Multiplatform `1.10.x`, `1.11.x`, and `1.12.x` are not supported in `0.1.x` (`0.0.3` remains on Maven Central for CMP `1.10.1`). `luta-plugin` fails fast on minor-version mismatches unless `-Pluta.allowComposeVersionMismatch=true` is passed.
 - **Engine, optimization & manifest toggles in CI:** Override without editing `build.gradle.kts` via `-Pluta.engine=CANVAS|DOM`, `-Pluta.optimization=Safe|Aggressive`, or `-Pluta.emitAssetManifest=true|false`.
-- **Layout & browser runtime:** Synthesizes CSS Flexbox (`display: flex`) and Grid (`display: grid`) with `<= 0.1px` `translate3d` fallback, and supports `LayoutDirection.Rtl`, `PlatformWindowInsets` (`safeDrawing`, `safeGestures`, `safeContent`, `ime`), `popstate` -> `NavigationEventDispatcher`, `Tab`/`Shift+Tab`/`Escape` focus traversal, multiline `Paragraph` `placeholderRects` / `InlineTextContent`, light-DOM overlay discovery (`data-luta-overlay="dialog"|"popup"`, `role="dialog"`, `aria-modal="true"`), and one-time dev-mode warnings (`DomDevDiagnostics`). Verified across Playwright Chromium, WebKit, and Firefox.
+- **Layout, mobile web & browser runtime:** Synthesizes CSS Flexbox (`display: flex`) and Grid (`display: grid`) with `<= 0.1px` `translate3d` fallback; supports multi-touch/hybrid input (`pointerId`, `PointerType`, `PointerButtons`, `getCoalescedEvents()`, `RootScrollObserver`), mobile dynamic viewport clamping (`inset: 0`) & PWA safe-area insets ([Mobile Web & PWA](docs/guides/pwa.md)), live explicit `GraphicsLayer` animations (`Modifier.animateItem()`, `rememberGraphicsLayer()`, `DrawScope.drawLayer()`), `AnnotatedString` `SpanStyle`/`Brush` & `InlineTextContent` (`placeholderRects`), general `ClipOp.Difference` SVG `<mask>` cutouts, `LayoutDirection.Rtl`, `popstate` -> `NavigationEventDispatcher`, bidirectional `Tab`/`Shift+Tab`/`Escape` focus traversal, light-DOM modal overlays (`data-luta-overlay="dialog"|"popup"`, `role="dialog"`, `aria-modal="true"`), and one-time dev-mode warnings (`DomDevDiagnostics`). Verified across Playwright Desktop/Mobile Chromium, WebKit, and Firefox.
 - **Toolchain & bundler limits:** Gradle-only until standalone Kotlin Toolchain / Amper supports per-target dependency substitution and exclusions (`KTC-5949`). Verified on webpack and Vite bundling; Kotlin `2.5.0` `KotlinBrowserBundler.NONE` has not yet been tested against `luta-plugin`.
-- **Unsupported Canvas/WebGL APIs:** `drawVertices`, `RuntimeShader`, `ImageShader`, `ProgressiveBlurEffect`, `WebGLRenderTarget`, `dragAndDropManager`, and `rootForTest`/`ComposeUiTest` remain unsupported in `0.1.0`. See the full [Capability Matrix & Known Limitations](docs/reference/known-limitations.md).
+- **Unsupported Canvas/WebGL APIs:** `drawVertices`, `RuntimeShader`, `ImageShader`, `CompositeShader`, `saveLayer` non-`SrcOver` blend modes/color filters, `Paint` blur mask filters, `ProgressiveBlurEffect`, `WebGLRenderTarget`, `dragAndDropManager`, and `rootForTest`/`ComposeUiTest` remain unsupported in `0.1.1`. See the full [Capability Matrix & Known Limitations](docs/reference/known-limitations.md).
+- **Remaining lower-priority parity gaps (queued post-`0.1.1`):** `CompositingStrategy.Offscreen` alpha-mask fades (`BlendMode.DstIn`/`SrcIn`), interleaved multi-layer `Modifier.drawWithContent` over child nodes, dynamic browser root `fontScale`, automatic iOS standalone PWA `SaveableStateRegistry` persistence across background kills, and side-by-side Canvas parity audits for additional Material 3 / Foundation widgets (`HorizontalPager`, `ModalBottomSheet`, `PullToRefreshBox`, `TopAppBar` scroll behaviors, `DropdownMenu` inside scrolling lists).
 - **State preservation on HMR:** `hotRunJs` watches transitive multi-module `src/` directories and preserves plain `remember` and `rememberSaveable` state across value, styling, and layout edits with `0` browser reloads (falling back automatically to `SaveableStateRegistry` remount on structural `SlotTable` shifts). `hotRunWasm` performs a full page reload.
 - **Dev server requirement:** Vite tasks (`hotRunJs`, `hotRunWasm`, `wasmJsViteRun`, `wasmJsViteDistribution`) require Node.js (`npx`) on `PATH`; `validateWasmBinary` uses KGP's managed Node runtime or `node` on `PATH`. Standard Gradle tasks (`wasmJsBrowserDistribution` without Vite) do not require `npx`.
-- **SSR:** Server-Side Rendering and hydration are not included in `0.1.0`.
+- **SSR:** Server-Side Rendering and hydration are not included in `0.1.1`.
 
 ---
 

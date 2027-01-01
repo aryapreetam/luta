@@ -74,6 +74,7 @@ nav:
   - Configuration:
       - Gradle Plugin DSL: configuration/gradle-plugin.md
       - Dev Server & HMR: configuration/dev-server.md
+      - Mobile Web & PWA: guides/pwa.md
   - Reference:
       - Architecture: reference/architecture.md
       - Benchmarks: reference/benchmarks.md

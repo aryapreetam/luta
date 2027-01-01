@@ -11,6 +11,9 @@ const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '..');
 const PHASE2 = process.argv.includes('--phase2');
 const PROD_WASM = process.argv.includes('--prod-wasm');
+const MOBILE_EXPLICIT = process.argv.includes('--mobile');
+const NO_MOBILE = process.argv.includes('--no-mobile');
+const RUN_MOBILE = (PHASE2 || MOBILE_EXPLICIT) && !NO_MOBILE;
 const EXPECTED_COMPLIANCE_SHA256 = 'a03179b9264e45e6f04bbcfe549d116069720b885574c385a887af9be9980627';
 
 function parseBrowsersArg(argv) {
@@ -313,10 +316,15 @@ function startStaticServer({ outputDir, entryFileName, resourcesDir, processedRe
   });
 }
 
-async function openTargetPage(browser, url) {
-  const context = await browser.newContext({
-    viewport: { width: 1280, height: 800 },
-    deviceScaleFactor: 1.0,
+async function openTargetPage(browser, url, contextOptions = null) {
+  const context = await browser.newContext(
+    contextOptions || {
+      viewport: { width: 1280, height: 800 },
+      deviceScaleFactor: 1.0,
+    }
+  );
+  await context.addInitScript(() => {
+    window.__lutaStrictErrors = true;
   });
   const page = await context.newPage();
   const pageErrors = [];
@@ -364,6 +372,135 @@ async function openTargetPage(browser, url) {
   return { context, page, pageErrors, consoleWarnings };
 }
 
+async function scrollIntoViewByWheel(page, testId) {
+  const loc = page.locator(`[data-testid="${testId}"]`).first();
+  await loc.waitFor({ state: 'attached', timeout: 10000 });
+  const viewport = page.viewportSize() || { width: 1280, height: 800 };
+  let scrolled = false;
+  for (let attempt = 0; attempt < 35; attempt++) {
+    const box = await loc.boundingBox();
+    if (box && box.y >= 16 && box.y + box.height <= viewport.height - 56) {
+      break;
+    }
+    const deltaY = !box
+      ? 300
+      : box.y < 16
+        ? Math.max(-500, box.y - 120)
+        : Math.min(500, box.y + box.height - viewport.height + 160);
+    await page.mouse.move(16, viewport.height / 2);
+    await page.mouse.wheel(0, deltaY);
+    scrolled = true;
+    await page.waitForTimeout(60);
+  }
+  if (scrolled) {
+    await page.evaluate(async (id) => {
+      let last = '';
+      let stable = 0;
+      const deadline = performance.now() + 900;
+      while (performance.now() < deadline && stable < 5) {
+        await new Promise((r) => requestAnimationFrame(r));
+        const r = document.querySelector(`[data-testid="${id}"]`)?.getBoundingClientRect();
+        const sig = r ? `${r.x.toFixed(1)},${r.y.toFixed(1)}` : '';
+        if (sig && sig === last) stable++;
+        else {
+          stable = 0;
+          last = sig;
+        }
+      }
+    }, testId);
+  }
+  const box = await loc.boundingBox();
+  assert.ok(box && box.width > 0 && box.height > 0, `Element [data-testid="${testId}"] has empty box`);
+  return box;
+}
+
+async function cdpTouchTap(cdp, x, y) {
+  const rx = Math.round(x);
+  const ry = Math.round(y);
+  await cdp.send('Input.dispatchTouchEvent', {
+    type: 'touchStart',
+    touchPoints: [{ x: rx, y: ry, radiusX: 6, radiusY: 6, force: 1, id: 1 }],
+  });
+  await new Promise((r) => setTimeout(r, 35));
+  await cdp.send('Input.dispatchTouchEvent', {
+    type: 'touchEnd',
+    touchPoints: [],
+  });
+}
+
+async function cdpTouchDrag(cdp, x1, y1, x2, y2, steps = 10) {
+  await cdp.send('Input.dispatchTouchEvent', {
+    type: 'touchStart',
+    touchPoints: [{ x: Math.round(x1), y: Math.round(y1), radiusX: 6, radiusY: 6, force: 1, id: 1 }],
+  });
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
+    const cx = Math.round(x1 + (x2 - x1) * t);
+    const cy = Math.round(y1 + (y2 - y1) * t);
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: [{ x: cx, y: cy, radiusX: 6, radiusY: 6, force: 1, id: 1 }],
+    });
+    await new Promise((r) => setTimeout(r, 16));
+  }
+  await cdp.send('Input.dispatchTouchEvent', {
+    type: 'touchEnd',
+    touchPoints: [],
+  });
+}
+
+async function cdpTwoFingerPinch(cdp, cx, cy, startHalf = 14, endHalf = 58, steps = 8) {
+  await cdp.send('Input.dispatchTouchEvent', {
+    type: 'touchStart',
+    touchPoints: [{ x: Math.round(cx - startHalf), y: Math.round(cy), radiusX: 6, radiusY: 6, force: 1, id: 1 }],
+  });
+  await new Promise((r) => setTimeout(r, 16));
+  await cdp.send('Input.dispatchTouchEvent', {
+    type: 'touchStart',
+    touchPoints: [
+      { x: Math.round(cx - startHalf), y: Math.round(cy), radiusX: 6, radiusY: 6, force: 1, id: 1 },
+      { x: Math.round(cx + startHalf), y: Math.round(cy), radiusX: 6, radiusY: 6, force: 1, id: 2 },
+    ],
+  });
+  for (let i = 1; i <= steps; i++) {
+    const half = startHalf + ((endHalf - startHalf) * i) / steps;
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: [
+        { x: Math.round(cx - half), y: Math.round(cy), radiusX: 6, radiusY: 6, force: 1, id: 1 },
+        { x: Math.round(cx + half), y: Math.round(cy), radiusX: 6, radiusY: 6, force: 1, id: 2 },
+      ],
+    });
+    await new Promise((r) => setTimeout(r, 18));
+  }
+  await cdp.send('Input.dispatchTouchEvent', {
+    type: 'touchEnd',
+    touchPoints: [],
+  });
+}
+
+async function ensureVisibleByTouchDrag(page, cdp, testId) {
+  const loc = page.locator(`[data-testid="${testId}"]`).first();
+  await loc.waitFor({ state: 'attached', timeout: 10000 });
+  const viewport = page.viewportSize() || { width: 412, height: 839 };
+  for (let attempt = 0; attempt < 25; attempt++) {
+    const box = await loc.boundingBox();
+    if (box && box.y >= 16 && box.y + box.height <= viewport.height - 64) {
+      return box;
+    }
+    const dragX = Math.round(viewport.width * 0.94); // right gutter outside nested LazyColumn
+    if (!box || box.y + box.height > viewport.height - 64) {
+      await cdpTouchDrag(cdp, dragX, Math.round(viewport.height * 0.76), dragX, Math.round(viewport.height * 0.28), 10);
+    } else {
+      await cdpTouchDrag(cdp, dragX, Math.round(viewport.height * 0.28), dragX, Math.round(viewport.height * 0.76), 10);
+    }
+    await page.waitForTimeout(180);
+  }
+  const box = await loc.boundingBox();
+  assert.ok(box && box.width > 0 && box.height > 0, `Mobile element [data-testid="${testId}"] not visible after touch drag: ${JSON.stringify(box)}`);
+  return box;
+}
+
 async function clickByTestId(page, testId) {
   const loc = page.locator(`[data-testid="${testId}"]`).first();
   await loc.waitFor({ state: 'attached', timeout: 10000 });
@@ -379,7 +516,7 @@ async function clickByTestId(page, testId) {
       : box.y < 16
         ? Math.max(-500, box.y - 120)
         : Math.min(500, box.y + box.height - viewport.height + 120);
-    await page.mouse.move(viewport.width / 2, viewport.height / 2);
+    await page.mouse.move(16, viewport.height / 2);
     await page.mouse.wheel(0, deltaY);
     scrolled = true;
     await page.waitForTimeout(60);
@@ -517,12 +654,20 @@ async function runPlaygroundSuite(browser, target, browserName) {
     await page.locator('[data-testid="playground_interop_dialog"]').waitFor({ state: 'visible', timeout: 5000 });
     const dialogHit = await page.evaluate(() => {
       const dlg = document.querySelector('[data-testid="playground_interop_dialog"]');
-      if (!dlg) return false;
+      if (!dlg) return { ok: false, reason: 'missing dialog' };
       const r = dlg.getBoundingClientRect();
-      const topEl = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-      return Boolean(topEl && dlg.contains(topEl));
+      const cx = r.left + r.width / 2;
+      const cy = r.top + r.height / 2;
+      const topEl = document.elementFromPoint(cx, cy);
+      return {
+        ok: Boolean(topEl && dlg.contains(topEl)),
+        rect: { left: r.left, top: r.top, width: r.width, height: r.height },
+        topTag: topEl?.tagName || null,
+        topOverlay: topEl?.getAttribute?.('data-luta-overlay') || null,
+        coarse: window.matchMedia('(pointer: coarse)').matches,
+      };
     });
-    assert.ok(dialogHit, 'Expected Dialog surface to hit-test above WebElementView');
+    assert.ok(dialogHit.ok, `Expected Dialog surface to hit-test above WebElementView: ${JSON.stringify(dialogHit)}`);
     await clickByTestId(page, 'playground_close_dialog');
     await page.locator('[data-testid="playground_interop_dialog"]').waitFor({ state: 'detached', timeout: 5000 });
 
@@ -920,8 +1065,411 @@ async function runInputMatrixSuite(browser, target, browserName) {
       `Unexpected compliance SHA-256 digest (${target}): ${complianceResult}`
     );
 
+    // 15. Clipped LazyColumn scroll + post-scroll TopBar click (clip-aware isInLayer)
+    const chromeBox = await scrollIntoViewByWheel(page, 'e2e_clipped_chrome_box');
+    const feedBox = await page.locator('[data-testid="e2e_lazy_feed"]').first().boundingBox();
+    assert.ok(feedBox && feedBox.height > 80, `Expected non-empty e2e_lazy_feed box, got ${JSON.stringify(feedBox)}`);
+    await page.mouse.move(feedBox.x + feedBox.width / 2, feedBox.y + feedBox.height / 2);
+    for (let i = 0; i < 3; i++) {
+      await page.mouse.wheel(0, 220);
+      await page.waitForTimeout(60);
+    }
+    await page.waitForTimeout(260);
+    await clickByTestId(page, 'e2e_chrome_top_btn');
+    await waitForText(page, 'e2e_chrome_counts', (t) => t.startsWith('top:1|card:0|'), 'TopBar click without clipped card hijacking');
+
+    // 16. Nested clickable chip & toggle inside clickable card (no bubbling, no 450ms double-toggle)
+    const nestedTargets = await page.evaluate(() => {
+      const feed = document.querySelector('[data-testid="e2e_lazy_feed"]');
+      if (!feed) return null;
+      const fr = feed.getBoundingClientRect();
+      const chips = Array.from(feed.querySelectorAll('[data-testid^="e2e_lazy_chip_"]'));
+      for (const chip of chips) {
+        const cr = chip.getBoundingClientRect();
+        if (cr.top >= fr.top + 4 && cr.bottom <= fr.bottom - 4 && cr.width > 0 && cr.height > 0) {
+          const idx = chip.getAttribute('data-testid').replace('e2e_lazy_chip_', '');
+          const tog = feed.querySelector(`[data-testid="e2e_lazy_toggle_${idx}"]`);
+          const tr = tog?.getBoundingClientRect();
+          if (tr && tr.top >= fr.top + 4 && tr.bottom <= fr.bottom - 4) {
+            return {
+              chipX: cr.left + cr.width / 2,
+              chipY: cr.top + cr.height / 2,
+              togX: tr.left + tr.width / 2,
+              togY: tr.top + tr.height / 2,
+            };
+          }
+        }
+      }
+      return null;
+    });
+    assert.ok(nestedTargets, `Expected visible nested chip/toggle inside e2e_lazy_feed (${browserName}/${target})`);
+    await page.mouse.click(nestedTargets.chipX, nestedTargets.chipY);
+    await waitForText(page, 'e2e_chrome_counts', (t) => t.includes('top:1|card:0|chip:1|tog:0:false|'), 'chip click did not bubble to card');
+    await page.mouse.click(nestedTargets.togX, nestedTargets.togY);
+    await waitForText(page, 'e2e_chrome_counts', (t) => t.includes('top:1|card:0|chip:1|tog:1:true|'), 'toggle click activated once');
+    await page.waitForTimeout(450);
+    const afterToggleHold = await page.locator('[data-testid="e2e_chrome_counts"]').first().textContent();
+    assert.ok(
+      afterToggleHold && afterToggleHold.includes('card:0|chip:1|tog:1:true|'),
+      `Toggle double-fired or bubbled to card after 450ms (${browserName}/${target}): ${afterToggleHold}`
+    );
+
+    // 17. 80-item mixed-type LazyColumn recycling, unique node IDs, bounded shadow DOM, RectManager callbacks
+    const liveFeedBox = await page.locator('[data-testid="e2e_lazy_feed"]').first().boundingBox();
+    await page.mouse.move(liveFeedBox.x + liveFeedBox.width / 2, liveFeedBox.y + liveFeedBox.height / 2);
+    for (let i = 0; i < 8; i++) {
+      await page.mouse.wheel(0, 320);
+      await page.waitForTimeout(45);
+    }
+    for (let i = 0; i < 4; i++) {
+      await page.mouse.wheel(0, -320);
+      await page.waitForTimeout(45);
+    }
+    await page.waitForTimeout(260);
+    const recycleAudit = await page.evaluate(() => {
+      const allIds = Array.from(document.querySelectorAll('[data-luta-node]')).map((n) => n.getAttribute('data-luta-node'));
+      const uniqueIds = new Set(allIds).size;
+      const feed = document.querySelector('[data-testid="e2e_lazy_feed"]');
+      const feedShadows = feed ? feed.querySelectorAll('[data-luta-shadow-for]').length : -1;
+      const counts = document.querySelector('[data-testid="e2e_chrome_counts"]')?.textContent || '';
+      const rectMatch = /rect:(\d+)/.exec(counts);
+      return {
+        totalNodes: allIds.length,
+        uniqueIds,
+        feedShadows,
+        rectCallbacks: rectMatch ? Number(rectMatch[1]) : 0,
+      };
+    });
+    assert.equal(recycleAudit.totalNodes, recycleAudit.uniqueIds, `Duplicate data-luta-node IDs after lazy recycling: ${JSON.stringify(recycleAudit)}`);
+    assert.ok(recycleAudit.feedShadows >= 0 && recycleAudit.feedShadows <= 40, `Expected bounded recycled shadows <= 40, got ${JSON.stringify(recycleAudit)}`);
+    assert.ok(recycleAudit.rectCallbacks > 0, `Expected RectManager onLayoutRectChanged > 0, got ${JSON.stringify(recycleAudit)}`);
+
+    // 18. Right-click PointerButton.Secondary + Firefox DOM_DELTA_LINE wheel normalization
+    const mtBox = await scrollIntoViewByWheel(page, 'e2e_multitouch_box');
+    // Prevent headless WebKit's native OS contextmenu popup from swallowing subsequent Playwright mouse.move calls
+    // (real Safari contextmenu pointer recovery is still exercised via DomInputEventBridge's contextmenu listener).
+    await page.evaluate(() => {
+      document.addEventListener('contextmenu', (e) => e.preventDefault(), { once: true });
+    });
+    await page.mouse.click(mtBox.x + mtBox.width / 2, mtBox.y + mtBox.height / 2, { button: 'right' });
+    await waitForText(
+      page,
+      'e2e_pointer_telemetry',
+      (t) => t.includes('type:Mouse|btn:Secondary|'),
+      'secondary right-click pointer button'
+    );
+    await scrollIntoViewByWheel(page, 'e2e_clipped_chrome_box');
+    const wheelLineDelta = await page.evaluate(async () => {
+      const feed = document.querySelector('[data-testid="e2e_lazy_feed"]');
+      if (!feed) return null;
+      const fr = feed.getBoundingClientRect();
+      const firstCard = Array.from(feed.querySelectorAll('[data-testid^="e2e_lazy_card_"], [data-testid^="e2e_lazy_banner_"]'))
+        .find((el) => {
+          const r = el.getBoundingClientRect();
+          return r.top >= fr.top + 4 && r.bottom <= fr.bottom - 4;
+        });
+      if (!firstCard) return null;
+      const id = firstCard.getAttribute('data-testid');
+      const idx = Number((id.match(/(\d+)$/) || [])[1] || 0);
+      const dir = idx > 5 ? -3 : 3;
+      const beforeY = firstCard.getBoundingClientRect().top;
+      const ev = new WheelEvent('wheel', {
+        deltaY: dir,
+        deltaMode: 1, // DOM_DELTA_LINE (Firefox mouse wheel)
+        clientX: fr.left + fr.width / 2,
+        clientY: fr.top + fr.height / 2,
+        bubbles: true,
+        cancelable: true,
+      });
+      feed.dispatchEvent(ev);
+      await new Promise((r) => setTimeout(r, 320));
+      const afterEl = document.querySelector(`[data-testid="${id}"]`);
+      const afterY = afterEl ? afterEl.getBoundingClientRect().top : (dir > 0 ? -9999 : 9999);
+      return { id, dir, beforeY, afterY, shift: Math.abs(afterY - beforeY) };
+    });
+    assert.ok(
+      wheelLineDelta && wheelLineDelta.shift > 25,
+      `Expected DOM_DELTA_LINE wheel normalization to scroll > 25px (${browserName}/${target}), got ${JSON.stringify(wheelLineDelta)}`
+    );
+
+    // 19. Translucent hover overlay compositing (preserves solid backgroundColor + adds linear-gradient)
+    const hoverBox = await scrollIntoViewByWheel(page, 'e2e_hover_focus_btn');
+    await page.mouse.move(hoverBox.x + hoverBox.width / 2, hoverBox.y + hoverBox.height / 2);
+    await waitForText(page, 'e2e_hover_focus_state', (t) => t.includes('hovered:true|'), 'mouse hover entered');
+    const hoverStyles = await page.evaluate(() => {
+      const el = document.querySelector('[data-testid="e2e_hover_focus_btn"]');
+      const cs = el ? getComputedStyle(el) : null;
+      return cs ? { backgroundColor: cs.backgroundColor, backgroundImage: cs.backgroundImage } : null;
+    });
+    assert.equal(hoverStyles?.backgroundColor, 'rgb(30, 64, 175)', `Translucent hover overlay clobbered base solid fill: ${JSON.stringify(hoverStyles)}`);
+    assert.ok(hoverStyles?.backgroundImage?.includes('linear-gradient('), `Expected translucent hover linear-gradient layer: ${JSON.stringify(hoverStyles)}`);
+    await page.mouse.move(4, 4);
+    await waitForText(page, 'e2e_hover_focus_state', (t) => t.includes('hovered:false|'), 'mouse hover exited');
+
+    // 20. ContentScale.Crop raster clip check (no pixel bleed over text below)
+    await scrollIntoViewByWheel(page, 'e2e_crop_image_box');
+    const cropCheck = await page.evaluate(() => {
+      const box = document.querySelector('[data-testid="e2e_crop_image_box"]');
+      const below = document.querySelector('[data-testid="e2e_crop_below_text"]');
+      const img = box?.querySelector('[data-luta-img="true"]');
+      const rawImg = box?.querySelector('img');
+      if (!box || !below || !img) return { ok: false, reason: 'missing nodes' };
+      const br = box.getBoundingClientRect();
+      const tr = below.getBoundingClientRect();
+      const overflow = getComputedStyle(box).overflow;
+      const hasSvgClip = Boolean(box.querySelector('svg clipPath'));
+      const clipped = overflow === 'clip' || overflow === 'hidden' || hasSvgClip;
+      return {
+        ok: clipped && br.bottom <= tr.top + 1 && (rawImg ? rawImg.draggable === false : true),
+        overflow,
+        hasSvgClip,
+        boxBottom: br.bottom,
+        belowTop: tr.top,
+        draggable: rawImg ? rawImg.draggable : false,
+      };
+    });
+    assert.ok(cropCheck.ok, `ContentScale.Crop clip verification failed (${browserName}/${target}): ${JSON.stringify(cropCheck)}`);
+
+    // 21. Modal Dialog isolation: safe-area propagation, wheel lock, Tab trap, resize re-centering, drag-out & click-up dismiss
+    await page.evaluate(() => {
+      document.documentElement.style.setProperty('--cmp-safe-top', '24px');
+      window.dispatchEvent(new Event('resize'));
+    });
+    await clickByTestId(page, 'e2e_open_dialog');
+    await page.locator('[data-testid="e2e_dialog_surface"]').waitFor({ state: 'visible', timeout: 5000 });
+    await waitForText(page, 'e2e_dialog_meta', (t) => t.startsWith('dialogTop:24|'), 'Dialog inherited safe-area top=24');
+
+    const scrollBeforeDialogWheel = await page.locator('[data-testid="e2e_hover_focus_state"]').first().textContent();
+    await page.mouse.move(16, 16);
+    await page.mouse.wheel(0, 420);
+    await page.waitForTimeout(160);
+    const scrollAfterDialogWheel = await page.locator('[data-testid="e2e_hover_focus_state"]').first().textContent();
+    assert.equal(scrollAfterDialogWheel, scrollBeforeDialogWheel, `Wheel leaked through modal Dialog backdrop (${browserName}/${target})`);
+
+    await clickByTestId(page, 'e2e_dialog_input');
+    await waitForText(page, 'e2e_dialog_meta', (t) => t.includes('|focus:input'), 'Dialog input focused');
+    await page.keyboard.press('Tab');
+    await waitForText(page, 'e2e_dialog_meta', (t) => t.includes('|focus:secondary'), 'Dialog Tab traversal stays inside Dialog');
+
+    await page.setViewportSize({ width: 900, height: 700 });
+    await page.waitForTimeout(200);
+    const recenteredBox = await page.locator('[data-testid="e2e_dialog_surface"]').first().boundingBox();
+    assert.ok(
+      recenteredBox && Math.abs((recenteredBox.x + recenteredBox.width / 2) - 450) <= 24,
+      `Expected Dialog to re-center at 900px viewport (${browserName}/${target}), got ${JSON.stringify(recenteredBox)}`
+    );
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.waitForTimeout(180);
+
+    // Drag starting inside dialog and releasing on backdrop must NOT dismiss dialog
+    const dlgBox = await page.locator('[data-testid="e2e_dialog_surface"]').first().boundingBox();
+    await page.mouse.move(dlgBox.x + 12, dlgBox.y + 12);
+    await page.mouse.down();
+    await page.mouse.move(16, 16);
+    await page.mouse.up();
+    await page.waitForTimeout(120);
+    assert.equal(await page.locator('[data-testid="e2e_dialog_surface"]').isVisible(), true, 'Dialog dismissed on inside-to-backdrop drag');
+
+    // Click-up on backdrop: still visible on pointerdown, detaches on pointerup without hitting behind button
+    await page.mouse.move(16, 16);
+    await page.mouse.down();
+    await page.waitForTimeout(60);
+    assert.equal(await page.locator('[data-testid="e2e_dialog_surface"]').isVisible(), true, 'Dialog dismissed early on backdrop pointerdown');
+    await page.mouse.up();
+    await page.locator('[data-testid="e2e_dialog_surface"]').waitFor({ state: 'detached', timeout: 5000 });
+    const afterBackdropState = await page.locator('[data-testid="e2e_hover_focus_state"]').first().textContent();
+    assert.ok(afterBackdropState?.includes('behind:0|'), `Backdrop click tapped through to behind button: ${afterBackdropState}`);
+    // Re-open Dialog and verify Escape dismisses topmost modal even under DomModalOverlayStack isolation.
+    await clickByTestId(page, 'e2e_open_dialog');
+    await page.locator('[data-testid="e2e_dialog_surface"]').waitFor({ state: 'visible', timeout: 5000 });
+    await page.keyboard.press('Escape');
+    await page.locator('[data-testid="e2e_dialog_surface"]').waitFor({ state: 'detached', timeout: 5000 });
+    await page.evaluate(() => {
+      document.documentElement.style.setProperty('--cmp-safe-top', '0px');
+      window.dispatchEvent(new Event('resize'));
+    });
+
+    // 22. LifecycleOwner visibilitychange transitions
+    await waitForText(page, 'e2e_lifecycle_state', (t) => t.startsWith('state:RESUMED|'), 'initial RESUMED lifecycle state');
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await waitForText(page, 'e2e_lifecycle_state', (t) => t.startsWith('state:CREATED|'), 'visibilitychange hidden -> CREATED');
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await waitForText(
+      page,
+      'e2e_lifecycle_state',
+      (t) => {
+        const m = /^state:RESUMED\|transitions:(\d+)$/.exec(t.trim());
+        return Boolean(m && Number(m[1]) >= 2);
+      },
+      'visibilitychange visible -> RESUMED with >= 2 transitions'
+    );
+
+    // 23. Engine Contract Matrix: animateItem(), explicit GraphicsLayer, drawLayer(), SpanStyle + Brush text, ClipOp.Difference, unified RAF + dirty-subtree sync
+    await scrollIntoViewByWheel(page, 'e2e_animate_item_toggle');
+    // 23a. Explicit rememberGraphicsLayer() starts at alpha=0.15, updates live to alpha=1.0 + translationX=24 on toggle
+    const explicitBefore = await page.evaluate(() => {
+      const el = document.querySelector('[data-testid="e2e_explicit_layer_box"]');
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { opacity: parseFloat(getComputedStyle(el).opacity || '1'), left: r.left };
+    });
+    assert.ok(
+      explicitBefore && Math.abs(explicitBefore.opacity - 0.15) <= 0.05,
+      `Expected initial explicit GraphicsLayer opacity ~0.15 (${browserName}/${target}), got ${JSON.stringify(explicitBefore)}`
+    );
+    await clickByTestId(page, 'e2e_explicit_layer_btn');
+    await page.waitForTimeout(160);
+    const explicitAfter = await page.evaluate(() => {
+      const el = document.querySelector('[data-testid="e2e_explicit_layer_box"]');
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { opacity: parseFloat(getComputedStyle(el).opacity || '1'), left: r.left, transform: getComputedStyle(el).transform };
+    });
+    assert.ok(
+      explicitAfter && explicitAfter.opacity >= 0.99 && Math.abs((explicitAfter.left - explicitBefore.left) - 24) <= 2,
+      `Expected live explicit GraphicsLayer alpha=1 + translationX=+24 (${browserName}/${target}), before=${JSON.stringify(explicitBefore)} after=${JSON.stringify(explicitAfter)}`
+    );
+
+    // 23b. Modifier.animateItem() fade-in appearance must settle at effective ancestor opacity >= 0.99 (never frozen at 0)
+    await clickByTestId(page, 'e2e_animate_item_toggle');
+    await page.locator('[data-testid="e2e_anim_item_1"]').waitFor({ state: 'attached', timeout: 5000 });
+    await page.waitForTimeout(380);
+    const animItemAudit = await page.evaluate(() => {
+      const effectiveOpacity = (el) => {
+        let cur = el;
+        let minOp = 1;
+        while (cur && cur !== document.body) {
+          const op = parseFloat(getComputedStyle(cur).opacity || '1');
+          if (!Number.isNaN(op)) minOp = Math.min(minOp, op);
+          cur = cur.parentElement;
+        }
+        return minOp;
+      };
+      return ['e2e_anim_item_1', 'e2e_anim_item_30', 'e2e_anim_item_10'].map((tid) => {
+        const el = document.querySelector(`[data-testid="${tid}"]`);
+        return el ? { tid, op: effectiveOpacity(el), h: Math.round(el.getBoundingClientRect().height) } : { tid, missing: true };
+      });
+    });
+    for (const row of animItemAudit) {
+      assert.ok(
+        !row.missing && row.op >= 0.99 && row.h >= 24,
+        `Modifier.animateItem() item stuck invisible or unmounted (${browserName}/${target}): ${JSON.stringify(animItemAudit)}`
+      );
+    }
+
+    // 23c. DrawScope.drawLayer(graphicsLayer) applies recorded alpha/transform
+    const drawLayerCheck = await page.evaluate(() => {
+      const el = document.querySelector('[data-testid="e2e_drawlayer_canvas"]');
+      const g = el?.querySelector('svg g[opacity]');
+      const op = g ? parseFloat(g.getAttribute('opacity') || '1') : null;
+      const rect = g?.querySelector('rect');
+      return { hasOpacityGroup: op !== null && Math.abs(op - 0.5) <= 0.02, op, hasRect: Boolean(rect) };
+    });
+    assert.ok(
+      drawLayerCheck.hasOpacityGroup && drawLayerCheck.hasRect,
+      `Expected DrawScope.drawLayer() to apply layer opacity~0.5 in SVG (${browserName}/${target}): ${JSON.stringify(drawLayerCheck)}`
+    );
+
+    // 23d. AnnotatedString SpanStyle (bold/italic/underline/color/brush) + TextStyle Brush gradient
+    const richSpanCheck = await page.evaluate(() => {
+      const container = document.querySelector('[data-testid="e2e_rich_span_text"]');
+      const spans = Array.from(container?.querySelectorAll('span[data-luta-span="true"]') || []);
+      const boldRed = spans.find((s) => s.textContent === 'BoldRed');
+      const gradSpan = spans.find((s) => s.textContent === 'GradSpan');
+      const brushHost = document.querySelector('[data-testid="e2e_brush_text"] > span[data-luta-text="true"]');
+      const brCs = boldRed ? getComputedStyle(boldRed) : null;
+      const grCs = gradSpan ? getComputedStyle(gradSpan) : null;
+      const bhCs = brushHost ? getComputedStyle(brushHost) : null;
+      return {
+        spanCount: spans.length,
+        boldRedColor: brCs?.color || null,
+        boldRedWeight: brCs ? Number(brCs.fontWeight) || (brCs.fontWeight === 'bold' ? 700 : 400) : 0,
+        boldRedItalic: brCs?.fontStyle || null,
+        boldRedDeco: brCs?.textDecorationLine || brCs?.textDecoration || '',
+        gradSpanBg: grCs?.backgroundImage || '',
+        brushBg: bhCs?.backgroundImage || '',
+        brushClip: bhCs?.webkitBackgroundClip || bhCs?.backgroundClip || '',
+      };
+    });
+    assert.ok(
+      richSpanCheck.spanCount >= 2 &&
+        richSpanCheck.boldRedColor === 'rgb(220, 38, 38)' &&
+        richSpanCheck.boldRedWeight >= 700 &&
+        richSpanCheck.boldRedItalic === 'italic' &&
+        richSpanCheck.boldRedDeco.includes('underline') &&
+        richSpanCheck.gradSpanBg.includes('linear-gradient(') &&
+        richSpanCheck.brushBg.includes('linear-gradient(') &&
+        richSpanCheck.brushClip.includes('text'),
+      `AnnotatedString SpanStyle/Brush rendering check failed (${browserName}/${target}): ${JSON.stringify(richSpanCheck)}`
+    );
+
+    // 23e. General ClipOp.Difference (clipRect with top>0 + clipPath) emits SVG <mask> cutouts
+    const clipDiffCheck = await page.evaluate(() => {
+      const el = document.querySelector('[data-testid="e2e_clip_diff_canvas"]');
+      const masks = Array.from(el?.querySelectorAll('svg defs mask') || []);
+      const rectCutout = masks.some((m) =>
+        /M 20(\.0)? 10(\.0)? H 60(\.0)? V 30(\.0)? H 20(\.0)? Z/.test(
+          m.querySelector('path[fill="black"]')?.getAttribute('d') || ''
+        )
+      );
+      return { maskCount: masks.length, rectCutout };
+    });
+    assert.ok(
+      clipDiffCheck.maskCount >= 2 && clipDiffCheck.rectCutout,
+      `General ClipOp.Difference SVG mask check failed (${browserName}/${target}): ${JSON.stringify(clipDiffCheck)}`
+    );
+
+    // 23f. Unified single-RAF scheduler + dirty-subtree DOM sync on 60fps leaf spinner
+    await page.evaluate(() => {
+      window.__lutaTelemetry = { syncPasses: 0, nodesVisited: 0, nodesRedrawn: 0, lastVisited: 0, lastRedrawn: 0 };
+      window.__lutaOrigRaf = window.requestAnimationFrame.bind(window);
+      window.__lutaRafCount = 0;
+      window.requestAnimationFrame = (cb) => {
+        window.__lutaRafCount++;
+        return window.__lutaOrigRaf(cb);
+      };
+    });
+    await clickByTestId(page, 'e2e_spinner_toggle');
+    await page.locator('[data-testid="e2e_leaf_spinner"]').waitFor({ state: 'attached', timeout: 5000 });
+    await page.waitForTimeout(120);
+    // Reset counters after spinner mounts so we measure steady-state 60fps leaf animation only
+    await page.evaluate(() => {
+      window.__lutaTelemetry = { syncPasses: 0, nodesVisited: 0, nodesRedrawn: 0, lastVisited: 0, lastRedrawn: 0 };
+      window.__lutaRafCount = 0;
+    });
+    await page.waitForTimeout(420);
+    const perfTelemetry = await page.evaluate(() => {
+      if (window.__lutaOrigRaf) {
+        window.requestAnimationFrame = window.__lutaOrigRaf;
+      }
+      const totalNodes = document.querySelectorAll('[data-luta-node]').length;
+      const t = window.__lutaTelemetry || {};
+      return {
+        totalNodes,
+        rafCount: window.__lutaRafCount || 0,
+        syncPasses: t.syncPasses || 0,
+        avgVisited: t.syncPasses > 0 ? t.nodesVisited / t.syncPasses : totalNodes,
+        avgRedrawn: t.syncPasses > 0 ? t.nodesRedrawn / t.syncPasses : totalNodes,
+      };
+    });
+    await clickByTestId(page, 'e2e_spinner_toggle');
+    assert.ok(
+      perfTelemetry.syncPasses >= 4 &&
+        perfTelemetry.rafCount <= Math.max(40, perfTelemetry.syncPasses + 8) &&
+        perfTelemetry.avgVisited < perfTelemetry.totalNodes * 0.45,
+      `Expected unified single-RAF + dirty-subtree skip during leaf animation (${browserName}/${target}): ${JSON.stringify(perfTelemetry)}`
+    );
+
     assert.deepEqual(pageErrors, [], `Expected 0 pageerrors, got: ${pageErrors.join(' | ')}`);
-    console.log(`[luta-e2e] PASS Suite B (:tests:web-e2e input matrix + completeness + compliance, ${browserName}/${target})`);
+    console.log(`[luta-e2e] PASS Suite B (:tests:web-e2e input matrix + completeness + adversarial + compliance, ${browserName}/${target})`);
     return complianceResult;
   } finally {
     if (ctx) await ctx.close().catch(() => {});
@@ -1065,6 +1613,450 @@ async function runProdWasmComplianceSuite(browser, expectedCompliance, browserNa
   }
 }
 
+async function runMobileAndHybridSuite(pw, browser, browserName) {
+  const outDir = path.join(REPO_ROOT, 'tests', 'web-e2e', 'build', 'compileSync', 'wasmJs', 'main', 'developmentExecutable', 'kotlin');
+  const resourcesDir = path.join(REPO_ROOT, 'tests', 'web-e2e', 'src', 'wasmJsMain', 'resources');
+  const processedResourcesDir = path.join(REPO_ROOT, 'tests', 'web-e2e', 'build', 'processedResources', 'wasmJs', 'main');
+  const entryFileName = resolveEntryFile(outDir, 'web-e2e');
+  const { server, url } = await startStaticServer({ outputDir: outDir, entryFileName, resourcesDir, processedResourcesDir });
+
+  try {
+    if (browserName === 'chromium') {
+      // Suite E1: Mobile Chromium (Pixel 7, real CDP Input.dispatchTouchEvent)
+      const pixel7 = pw.devices['Pixel 7'];
+      const opened = await openTargetPage(browser, url, { ...pixel7 });
+      const { context: ctx, page, pageErrors } = opened;
+      const cdp = await ctx.newCDPSession(page);
+      try {
+        const mobileInit = await page.evaluate(() => {
+          const vp = document.querySelector('[data-luta-viewport="true"]');
+          const bar = document.querySelector('[data-testid="e2e_bottom_anchor_bar"]');
+          const textSpan = document.querySelector('span[data-luta-text]');
+          return {
+            innerHeight: window.innerHeight,
+            barBottom: bar?.getBoundingClientRect().bottom ?? null,
+            tapHighlight: vp ? getComputedStyle(vp).webkitTapHighlightColor : null,
+            textUserSelect: textSpan ? getComputedStyle(textSpan).userSelect : null,
+          };
+        });
+        assert.ok(
+          mobileInit.barBottom !== null && mobileInit.barBottom <= mobileInit.innerHeight + 2,
+          `Mobile Pixel 7 bottom bar clipped off-screen: ${JSON.stringify(mobileInit)}`
+        );
+        assert.equal(mobileInit.tapHighlight, 'rgba(0, 0, 0, 0)', `Expected transparent tap highlight on Pixel 7: ${JSON.stringify(mobileInit)}`);
+        assert.equal(mobileInit.textUserSelect, 'none', `Expected user-select:none on coarse touch device: ${JSON.stringify(mobileInit)}`);
+
+        // Bring clipped LazyColumn card into view via real CDP touch drag
+        await ensureVisibleByTouchDrag(page, cdp, 'e2e_clipped_chrome_box');
+        const feedBox = await page.locator('[data-testid="e2e_lazy_feed"]').first().boundingBox();
+        const card0Before = await page.locator('[data-testid="e2e_lazy_card_0"]').first().boundingBox();
+        assert.ok(feedBox && card0Before, `Expected feedBox and e2e_lazy_card_0 before touch drag`);
+
+        // Real CDP vertical touch drag on LazyColumn
+        await cdpTouchDrag(
+          cdp,
+          feedBox.x + feedBox.width * 0.5,
+          feedBox.y + feedBox.height * 0.82,
+          feedBox.x + feedBox.width * 0.5,
+          feedBox.y + feedBox.height * 0.15,
+          12
+        );
+        await page.waitForTimeout(450);
+        const card0After = await page.evaluate(() => {
+          const el = document.querySelector('[data-testid="e2e_lazy_card_0"]');
+          return el ? el.getBoundingClientRect().top : -9999;
+        });
+        assert.ok(card0After < card0Before.y - 35, `Expected CDP touch drag to scroll LazyColumn (before=${card0Before.y}, after=${card0After})`);
+
+        // Post-scroll CDP tap on TopBar button (must NOT hit scrolled-off card)
+        const topBtnBox = await page.locator('[data-testid="e2e_chrome_top_btn"]').first().boundingBox();
+        await cdpTouchTap(cdp, topBtnBox.x + topBtnBox.width / 2, topBtnBox.y + topBtnBox.height / 2);
+        await waitForText(page, 'e2e_chrome_counts', (t) => t.startsWith('top:1|card:0|'), 'Pixel 7 post-scroll TopBar tap');
+
+        // Nested CDP tap on chip & toggle (no bubbling, no 450ms double-toggle)
+        const nestedMobile = await page.evaluate(() => {
+          const feed = document.querySelector('[data-testid="e2e_lazy_feed"]');
+          const fr = feed.getBoundingClientRect();
+          for (const chip of feed.querySelectorAll('[data-testid^="e2e_lazy_chip_"]')) {
+            const cr = chip.getBoundingClientRect();
+            if (cr.top >= fr.top + 4 && cr.bottom <= fr.bottom - 4 && cr.width > 0) {
+              const idx = chip.getAttribute('data-testid').replace('e2e_lazy_chip_', '');
+              const tog = feed.querySelector(`[data-testid="e2e_lazy_toggle_${idx}"]`);
+              const tr = tog?.getBoundingClientRect();
+              if (tr && tr.top >= fr.top + 4 && tr.bottom <= fr.bottom - 4) {
+                return { chipX: cr.left + cr.width / 2, chipY: cr.top + cr.height / 2, togX: tr.left + tr.width / 2, togY: tr.top + tr.height / 2 };
+              }
+            }
+          }
+          return null;
+        });
+        assert.ok(nestedMobile, 'Expected visible nested chip & toggle on Pixel 7');
+        await cdpTouchTap(cdp, nestedMobile.chipX, nestedMobile.chipY);
+        await waitForText(page, 'e2e_chrome_counts', (t) => t.includes('top:1|card:0|chip:1|tog:0:false|'), 'Pixel 7 nested chip tap');
+        await cdpTouchTap(cdp, nestedMobile.togX, nestedMobile.togY);
+        await waitForText(page, 'e2e_chrome_counts', (t) => t.includes('top:1|card:0|chip:1|tog:1:true|'), 'Pixel 7 nested toggle tap');
+        await page.waitForTimeout(450);
+        const mobileCountsHold = await page.locator('[data-testid="e2e_chrome_counts"]').first().textContent();
+        assert.ok(mobileCountsHold?.includes('card:0|chip:1|tog:1:true|'), `Pixel 7 toggle double-fired or bubbled: ${mobileCountsHold}`);
+
+        // Horizontal CDP touch drag on LazyRow
+        const rowBox = await ensureVisibleByTouchDrag(page, cdp, 'e2e_lazy_row');
+        const h0Before = await page.locator('[data-testid="e2e_hitem_0"]').first().boundingBox();
+        await cdpTouchDrag(
+          cdp,
+          rowBox.x + rowBox.width * 0.85,
+          rowBox.y + rowBox.height * 0.5,
+          rowBox.x + rowBox.width * 0.15,
+          rowBox.y + rowBox.height * 0.5,
+          12
+        );
+        await page.waitForTimeout(350);
+        const h0AfterLeft = await page.evaluate(() => {
+          const el = document.querySelector('[data-testid="e2e_hitem_0"]');
+          return el ? el.getBoundingClientRect().left : -9999;
+        });
+        assert.ok(h0AfterLeft < h0Before.x - 35, `Expected horizontal touch drag on LazyRow (before=${h0Before.x}, after=${h0AfterLeft})`);
+
+        // Synthetic pointercancel recovery (must not leave pointer stuck pressed)
+        await ensureVisibleByTouchDrag(page, cdp, 'e2e_chrome_top_btn');
+        const topBtnBox2 = await page.locator('[data-testid="e2e_chrome_top_btn"]').first().boundingBox();
+        await page.evaluate(({ x, y }) => {
+          const vp = document.querySelector('[data-luta-viewport="true"]');
+          vp.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 77, pointerType: 'touch', clientX: x, clientY: y, isPrimary: true, bubbles: true }));
+          vp.dispatchEvent(new PointerEvent('pointercancel', { pointerId: 77, pointerType: 'touch', clientX: x, clientY: y, isPrimary: true, bubbles: true }));
+        }, { x: topBtnBox2.x + 10, y: topBtnBox2.y + 10 });
+        await page.waitForTimeout(80);
+        await cdpTouchTap(cdp, topBtnBox2.x + topBtnBox2.width / 2, topBtnBox2.y + topBtnBox2.height / 2);
+        await waitForText(page, 'e2e_chrome_counts', (t) => t.startsWith('top:2|card:0|'), 'pointercancel recovery tap');
+
+        // 2-finger CDP touch pinch on e2e_multitouch_box
+        const mtBox = await ensureVisibleByTouchDrag(page, cdp, 'e2e_multitouch_box');
+        await cdpTwoFingerPinch(cdp, mtBox.x + mtBox.width / 2, mtBox.y + mtBox.height / 2);
+        await waitForText(
+          page,
+          'e2e_pointer_telemetry',
+          (t) => {
+            const m = /maxPts:(\d+)\|type:Touch\|/.exec(t);
+            return Boolean(m && Number(m[1]) >= 2);
+          },
+          '2-finger CDP multi-touch (maxPts >= 2, type:Touch)'
+        );
+
+        // No sticky touch hover on e2e_hover_focus_btn
+        const hoverBtnBox = await ensureVisibleByTouchDrag(page, cdp, 'e2e_hover_focus_btn');
+        await cdpTouchTap(cdp, hoverBtnBox.x + hoverBtnBox.width / 2, hoverBtnBox.y + hoverBtnBox.height / 2);
+        await waitForText(page, 'e2e_hover_focus_btn', (t) => t.includes('(1)'), 'Pixel 7 hover button clicked');
+        await page.waitForTimeout(120);
+        const mobileHoverState = await page.locator('[data-testid="e2e_hover_focus_state"]').first().textContent();
+        assert.ok(mobileHoverState?.includes('hovered:false|'), `Sticky touch hover detected on Pixel 7: ${mobileHoverState}`);
+
+        assert.deepEqual(pageErrors, [], `Expected 0 pageerrors on Pixel 7: ${pageErrors.join(' | ')}`);
+        console.log('[luta-e2e] PASS Suite E1 (Mobile Chromium Pixel 7 CDP touch/scroll/pinch/cancel/hover)');
+      } finally {
+        await ctx.close().catch(() => {});
+      }
+
+      // Suite E3: Hybrid Touch+Mouse+Keyboard (1440x900, hasTouch: true, isMobile: false)
+      const hybridOpened = await openTargetPage(browser, url, {
+        viewport: { width: 1440, height: 900 },
+        hasTouch: true,
+        isMobile: false,
+        deviceScaleFactor: 2,
+      });
+      const { context: hCtx, page: hPage, pageErrors: hErrors } = hybridOpened;
+      try {
+        const hoverBox = await scrollIntoViewByWheel(hPage, 'e2e_hover_focus_btn');
+        await hPage.touchscreen.tap(hoverBox.x + hoverBox.width / 2, hoverBox.y + hoverBox.height / 2);
+        await waitForText(hPage, 'e2e_hover_focus_btn', (t) => t.includes('(1)'), 'Hybrid touch tap');
+        const afterHybridTap = await hPage.locator('[data-testid="e2e_hover_focus_state"]').first().textContent();
+        assert.ok(afterHybridTap?.includes('hovered:false|') && afterHybridTap?.includes('mode:Touch|'), `Unexpected hybrid state after tap: ${afterHybridTap}`);
+
+        await hPage.mouse.move(hoverBox.x + hoverBox.width / 2, hoverBox.y + hoverBox.height / 2);
+        await waitForText(hPage, 'e2e_hover_focus_state', (t) => t.includes('hovered:true|'), 'Hybrid mouse hover after touch');
+
+        const mtBox = await scrollIntoViewByWheel(hPage, 'e2e_multitouch_box');
+        await hPage.mouse.click(mtBox.x + mtBox.width / 2, mtBox.y + mtBox.height / 2, { button: 'right' });
+        await waitForText(hPage, 'e2e_pointer_telemetry', (t) => t.includes('type:Mouse|btn:Secondary|'), 'Hybrid right-click');
+
+        await hPage.keyboard.press('Tab');
+        await waitForText(hPage, 'e2e_hover_focus_state', (t) => t.includes('mode:Keyboard|'), 'Hybrid Tab -> Keyboard mode');
+        const vpMode = await hPage.locator('[data-luta-viewport="true"]').getAttribute('data-luta-input-mode');
+        assert.equal(vpMode, 'keyboard', `Expected data-luta-input-mode="keyboard", got ${vpMode}`);
+
+        // Wait for Compose BringIntoView scroll triggered by Tab focus before scrolling back to mtBox.
+        await hPage.waitForTimeout(260);
+        const mtBoxAfterTab = await scrollIntoViewByWheel(hPage, 'e2e_multitouch_box');
+        await hPage.touchscreen.tap(mtBoxAfterTab.x + mtBoxAfterTab.width / 2, mtBoxAfterTab.y + mtBoxAfterTab.height / 2);
+        await waitForText(hPage, 'e2e_pointer_telemetry', (t) => t.includes('type:Touch|'), 'Hybrid switch back to Touch');
+        await waitForText(hPage, 'e2e_hover_focus_state', (t) => t.includes('mode:Touch|'), 'Hybrid Touch mode restored');
+
+        assert.deepEqual(hErrors, [], `Expected 0 pageerrors on Hybrid Chromium: ${hErrors.join(' | ')}`);
+        console.log('[luta-e2e] PASS Suite E3 (Hybrid Touch + Mouse + Keyboard 1440x900)');
+      } finally {
+        await hCtx.close().catch(() => {});
+      }
+
+      // Suite E4: PWA Offline Service Worker + Splash Removal + Safe-Area Insets (main & Dialog)
+      await runPwaOfflineSuite(browser, outDir, entryFileName, resourcesDir, processedResourcesDir);
+    } else if (browserName === 'webkit') {
+      // Suite E2: Mobile WebKit (iPhone 14 — iOS touch, transparent tap highlight, < 16px auto-zoom guard)
+      const iphone14 = pw.devices['iPhone 14'];
+      const opened = await openTargetPage(browser, url, { ...iphone14 });
+      const { context: ctx, page, pageErrors } = opened;
+      try {
+        const iosInit = await page.evaluate(() => {
+          const vp = document.querySelector('[data-luta-viewport="true"]');
+          const bar = document.querySelector('[data-testid="e2e_bottom_anchor_bar"]');
+          return {
+            innerHeight: window.innerHeight,
+            barBottom: bar?.getBoundingClientRect().bottom ?? null,
+            tapHighlight: vp ? getComputedStyle(vp).webkitTapHighlightColor : null,
+          };
+        });
+        assert.ok(
+          iosInit.barBottom !== null && iosInit.barBottom <= iosInit.innerHeight + 2,
+          `iPhone 14 bottom bar clipped off-screen: ${JSON.stringify(iosInit)}`
+        );
+        assert.equal(iosInit.tapHighlight, 'rgba(0, 0, 0, 0)', `Expected transparent tap highlight on iPhone 14: ${JSON.stringify(iosInit)}`);
+
+        // Tap single-line input (13.5sp < 16px) -> verify iOS Safari < 16px auto-zoom guard
+        const inputBox = await page.locator('[data-testid="e2e_single_input"]').first().boundingBox();
+        assert.ok(inputBox, 'Expected e2e_single_input visible on iPhone 14');
+        await page.touchscreen.tap(inputBox.x + inputBox.width / 2, inputBox.y + inputBox.height / 2);
+        await page.waitForFunction(() => {
+          const el = document.activeElement;
+          return el && el.tagName === 'INPUT' && el.getAttribute('data-luta-ime') === 'true';
+        }, { timeout: 5000 });
+        const iosImeCheck = await page.evaluate(() => {
+          const el = document.activeElement;
+          const cs = getComputedStyle(el);
+          return { fontSize: parseFloat(cs.fontSize), transform: cs.transform };
+        });
+        assert.ok(
+          iosImeCheck.fontSize >= 16 && iosImeCheck.transform !== 'none',
+          `Expected iOS < 16px auto-zoom guard (fontSize >= 16 + inverse scale), got ${JSON.stringify(iosImeCheck)}`
+        );
+        await page.keyboard.type('iOS OK');
+        await waitForText(page, 'e2e_single_mirror', (t) => t === 'iOS OK', 'iPhone 14 input typing');
+
+        // Scroll to hover button using bidirectional touch pointer drag (handles fling overshoot cleanly)
+        const viewport = page.viewportSize() || { width: 390, height: 664 };
+        for (let attempt = 0; attempt < 25; attempt++) {
+          // Wait for any residual Compose fling decay to finish before reading position.
+          await page.evaluate(async () => {
+            let last = '';
+            let stable = 0;
+            const deadline = performance.now() + 900;
+            while (performance.now() < deadline && stable < 5) {
+              await new Promise((r) => requestAnimationFrame(r));
+              const r = document.querySelector('[data-testid="e2e_hover_focus_btn"]')?.getBoundingClientRect();
+              const sig = r ? `${r.x.toFixed(1)},${r.y.toFixed(1)}` : '';
+              if (sig && sig === last) stable++;
+              else { stable = 0; last = sig; }
+            }
+          });
+          const box = await page.locator('[data-testid="e2e_hover_focus_btn"]').first().boundingBox();
+          if (box && box.y >= 16 && box.y + box.height <= viewport.height - 64) break;
+          const scrollDown = !box || box.y > viewport.height - 64;
+          const targetMidY = viewport.height * 0.45;
+          const desiredDelta = box ? Math.min(Math.round(viewport.height * 0.36), Math.max(80, Math.round(Math.abs((box.y + box.height / 2) - targetMidY)))) : Math.round(viewport.height * 0.36);
+          const x = Math.round(viewport.width * 0.94);
+          const y1 = Math.round(scrollDown ? Math.min(viewport.height * 0.78, targetMidY + desiredDelta / 2) : Math.max(viewport.height * 0.22, targetMidY - desiredDelta / 2));
+          const y2 = scrollDown ? y1 - desiredDelta : y1 + desiredDelta;
+          await page.evaluate(async ({ x, y1, y2 }) => {
+            const vp = document.querySelector('[data-luta-viewport="true"]');
+            if (!vp) return;
+            vp.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 91, pointerType: 'touch', clientX: x, clientY: y1, isPrimary: true, bubbles: true }));
+            for (let i = 1; i <= 10; i++) {
+              const cy = y1 + ((y2 - y1) * i) / 10;
+              vp.dispatchEvent(new PointerEvent('pointermove', { pointerId: 91, pointerType: 'touch', clientX: x, clientY: cy, isPrimary: true, bubbles: true }));
+              await new Promise((r) => setTimeout(r, 12));
+            }
+            // Brief dwell at y2 zeroes VelocityTracker so controlled positioning drags do not overshoot past y < 0.
+            await new Promise((r) => setTimeout(r, 90));
+            vp.dispatchEvent(new PointerEvent('pointerup', { pointerId: 91, pointerType: 'touch', clientX: x, clientY: y2, isPrimary: true, bubbles: true }));
+          }, { x, y1, y2 });
+          await page.waitForTimeout(140);
+        }
+        const hoverBox = await page.locator('[data-testid="e2e_hover_focus_btn"]').first().boundingBox();
+        assert.ok(hoverBox && hoverBox.y >= 0 && hoverBox.y + hoverBox.height <= viewport.height, `iPhone 14 hover button not scrolled into view: ${JSON.stringify(hoverBox)}`);
+        await page.touchscreen.tap(hoverBox.x + hoverBox.width / 2, hoverBox.y + hoverBox.height / 2);
+        await waitForText(page, 'e2e_hover_focus_btn', (t) => t.includes('(1)'), 'iPhone 14 tap button');
+        await page.waitForTimeout(120);
+        const iosHoverState = await page.locator('[data-testid="e2e_hover_focus_state"]').first().textContent();
+        assert.ok(iosHoverState?.includes('hovered:false|'), `Sticky touch hover on iPhone 14: ${iosHoverState}`);
+
+        assert.deepEqual(pageErrors, [], `Expected 0 pageerrors on iPhone 14 WebKit: ${pageErrors.join(' | ')}`);
+        console.log('[luta-e2e] PASS Suite E2 (Mobile WebKit iPhone 14 touch + iOS auto-zoom guard)');
+      } finally {
+        await ctx.close().catch(() => {});
+      }
+    }
+  } finally {
+    try { server.closeAllConnections?.(); } catch (_) {}
+    await new Promise((resolve) => server.close(() => resolve()));
+  }
+}
+
+async function runPwaOfflineSuite(browser, devOutDir, devEntryFileName, resourcesDir, processedResourcesDir) {
+  const prodDistDir = path.join(REPO_ROOT, 'tests', 'web-e2e', 'build', 'dist', 'wasmJs', 'productionExecutable');
+  const useProd = fs.existsSync(prodDistDir) && fs.existsSync(path.join(prodDistDir, 'index.html'));
+  const serveRoot = useProd ? prodDistDir : devOutDir;
+
+  const precacheFiles = ['/'];
+  if (useProd) {
+    for (const f of fs.readdirSync(prodDistDir)) {
+      if (/\.(html|js|mjs|wasm|css|json)$/i.test(f)) precacheFiles.push(`/${f}`);
+    }
+  } else {
+    for (const f of fs.readdirSync(devOutDir)) {
+      if (/\.(js|mjs|wasm)$/i.test(f)) precacheFiles.push(`/${f}`);
+    }
+  }
+
+  const baseHtml = useProd
+    ? fs.readFileSync(path.join(prodDistDir, 'index.html'), 'utf8')
+    : `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Luta PWA Test</title></head><body><div id="root"></div><script type="module" src="/${devEntryFileName}"></script></body></html>`;
+
+  const pwaHtml = baseHtml
+    .replace(
+      /<\/head>/i,
+      `<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"><link rel="manifest" href="/manifest.webmanifest"></head>`
+    )
+    .replace(
+      /<body([^>]*)>/i,
+      `<body$1><div data-luta-splash="true" id="luta-splash-probe">Loading PWA...</div>`
+    );
+
+  const manifestJson = JSON.stringify({
+    name: 'Luta E2E PWA',
+    short_name: 'LutaPWA',
+    start_url: '/',
+    display: 'standalone',
+    background_color: '#F8FAFC',
+    theme_color: '#4F46E5',
+  });
+
+  const swJs = `
+const CACHE = 'luta-pwa-e2e-v1';
+const ASSETS = ${JSON.stringify(Array.from(new Set(precacheFiles)))};
+self.addEventListener('install', (event) => {
+  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));
+});
+self.addEventListener('activate', (event) => {
+  event.waitUntil(self.clients.claim());
+});
+self.addEventListener('fetch', (event) => {
+  event.respondWith(
+    caches.match(event.request).then((hit) => hit || fetch(event.request))
+  );
+});
+`;
+
+  const server = http.createServer((req, res) => {
+    const pathname = decodeURIComponent(new URL(req.url || '/', 'http://127.0.0.1').pathname);
+    res.setHeader('Cache-Control', 'no-cache');
+    if (pathname === '/' || pathname === '/index.html') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(pwaHtml);
+      return;
+    }
+    if (pathname === '/manifest.webmanifest') {
+      res.writeHead(200, { 'Content-Type': 'application/manifest+json; charset=utf-8' });
+      res.end(manifestJson);
+      return;
+    }
+    if (pathname === '/sw.js') {
+      res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8', 'Service-Worker-Allowed': '/' });
+      res.end(swJs);
+      return;
+    }
+    const roots = useProd ? [serveRoot] : [devOutDir, processedResourcesDir, resourcesDir].filter(Boolean);
+    for (const root of roots) {
+      const candidate = safeResolve(root, pathname);
+      if (candidate && fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+        const ext = path.extname(candidate).toLowerCase();
+        res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
+        fs.createReadStream(candidate).pipe(res);
+        return;
+      }
+    }
+    res.writeHead(404);
+    res.end('Not found');
+  });
+
+  const url = await new Promise((resolve, reject) => {
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => resolve(`http://127.0.0.1:${server.address().port}/`));
+  });
+
+  const ctx = await browser.newContext({
+    viewport: { width: 412, height: 839 },
+    hasTouch: true,
+    isMobile: true,
+    serviceWorkers: 'allow',
+  });
+  await ctx.addInitScript(() => {
+    window.__lutaStrictErrors = true;
+  });
+  try {
+    const page = await ctx.newPage();
+    const pageErrors = [];
+    page.on('pageerror', (e) => pageErrors.push(e.message || String(e)));
+
+    await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
+    await page.waitForSelector('[data-luta-node]', { timeout: 30000 });
+
+    // Splash element must auto-remove after first committed layout pass
+    const splashCountOnline = await page.locator('[data-luta-splash]').count();
+    assert.equal(splashCountOnline, 0, 'Expected [data-luta-splash] to be removed after first Compose frame');
+
+    // Register SW and wait for precache + activation
+    await page.evaluate(async () => {
+      const reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+      await navigator.serviceWorker.ready;
+      if (!navigator.serviceWorker.controller && reg.active) {
+        await new Promise((resolve) => {
+          navigator.serviceWorker.addEventListener('controllerchange', resolve, { once: true });
+          setTimeout(resolve, 600);
+        });
+      }
+    });
+    await page.reload({ waitUntil: 'domcontentloaded', timeout: 30000 });
+    await page.waitForSelector('[data-luta-node]', { timeout: 30000 });
+    const controlled = await page.evaluate(() => Boolean(navigator.serviceWorker.controller));
+    assert.equal(controlled, true, 'Expected PWA Service Worker to control page before offline reload');
+
+    // Go offline and verify full Wasm reload from Cache API
+    await ctx.setOffline(true);
+    await page.reload({ waitUntil: 'domcontentloaded', timeout: 30000 });
+    await page.waitForSelector('[data-luta-node]', { timeout: 30000 });
+    const offlineCheck = await page.evaluate(() => ({
+      nodes: document.querySelectorAll('[data-luta-node]').length,
+      canvases: document.querySelectorAll('canvas').length,
+      splashes: document.querySelectorAll('[data-luta-splash]').length,
+    }));
+    assert.ok(offlineCheck.nodes > 0 && offlineCheck.canvases === 0 && offlineCheck.splashes === 0, `Offline PWA boot check failed: ${JSON.stringify(offlineCheck)}`);
+
+    // Verify safe-area inset propagation on main screen AND open Dialog while offline
+    await page.evaluate(() => {
+      document.documentElement.style.setProperty('--cmp-safe-top', '44px');
+      window.dispatchEvent(new Event('resize'));
+    });
+    await waitForText(page, 'e2e_insets_status', (t) => t.startsWith('top:44|content:44|'), 'PWA offline safe-area top=44');
+    await clickByTestId(page, 'e2e_open_dialog');
+    await page.locator('[data-testid="e2e_dialog_surface"]').waitFor({ state: 'visible', timeout: 5000 });
+    await waitForText(page, 'e2e_dialog_meta', (t) => t.startsWith('dialogTop:44|'), 'PWA Dialog safe-area top=44');
+
+    assert.deepEqual(pageErrors, [], `Expected 0 pageerrors in PWA offline mode: ${pageErrors.join(' | ')}`);
+    console.log(`[luta-e2e] PASS Suite E4 (PWA Offline Service Worker + Splash Removal + Safe-Area Insets, ${useProd ? 'prod-wasm' : 'dev-wasm'})`);
+  } finally {
+    await ctx.close().catch(() => {});
+    try { server.closeAllConnections?.(); } catch (_) {}
+    await new Promise((resolve) => server.close(() => resolve()));
+  }
+}
+
 async function main() {
   const pw = loadPlaywright();
   const failures = [];
@@ -1117,6 +2109,15 @@ async function main() {
           failures.push(`Suite D (${browserName}/prod-wasm): ${err.message || err}`);
         }
       }
+
+      if (RUN_MOBILE && (browserName === 'chromium' || browserName === 'webkit')) {
+        try {
+          await runMobileAndHybridSuite(pw, browser, browserName);
+        } catch (err) {
+          console.error(`[luta-e2e] FAIL Suite E (${browserName}/mobile-hybrid-pwa):`, err);
+          failures.push(`Suite E (${browserName}/mobile-hybrid-pwa): ${err.message || err}`);
+        }
+      }
     } catch (err) {
       console.error(`[luta-e2e] FAIL Browser launch (${browserName}):`, err);
       failures.push(`Browser (${browserName}): ${err.message || err}`);
@@ -1132,6 +2133,7 @@ async function main() {
   const summaryParts = ['Suite A', 'Suite B'];
   if (PHASE2) summaryParts.push('Suite C [Phase 2]');
   if (PROD_WASM) summaryParts.push('Suite D [Prod Wasm]');
+  if (RUN_MOBILE) summaryParts.push('Suite E [Mobile + Hybrid + PWA]');
   console.log(`[luta-e2e] ALL SUITES PASSED (${summaryParts.join(' + ')} across ${BROWSERS.join(', ')}).`);
 }
 

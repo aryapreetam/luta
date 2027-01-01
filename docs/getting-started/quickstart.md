@@ -66,7 +66,7 @@ The template app mounts inside VS Code Simple Browser over real HTML DOM nodes. 
 ## 3. Add Luta to a New Compose Multiplatform Wizard Project
 
 1. Generate a project at [Compose Multiplatform Wizard](https://terrakok.github.io/Compose-Multiplatform-Wizard/) with **Web (`Wasm` and `JS`)** enabled.
-2. In `gradle/libs.versions.toml`, pin Kotlin and Compose Multiplatform to the versions targeted by Luta `0.1.0` (`2.4.20` or `2.5.0` for Kotlin, `1.13.0` for Compose Multiplatform):
+2. In `gradle/libs.versions.toml`, pin Kotlin and Compose Multiplatform to the versions targeted by Luta `0.1.1` (`2.4.20` or `2.5.0` for Kotlin, `1.13.0` for Compose Multiplatform):
 
     ```toml
     [versions]
@@ -79,7 +79,7 @@ The template app mounts inside VS Code Simple Browser over real HTML DOM nodes. 
     ```kotlin
     plugins {
       // ...existing multiplatform, compose, android/desktop plugins...
-      id("io.github.aryapreetam.luta") version "0.1.0"
+      id("io.github.aryapreetam.luta") version "0.1.1"
     }
     ```
 

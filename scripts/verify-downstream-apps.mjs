@@ -258,7 +258,69 @@ function isSkikoRuntimeUrl(url) {
   return /skiko/.test(base) || /\/org\.jetbrains\.skiko\//i.test(pathname);
 }
 
-async function smokeRenderDist(browser, distDir, screenshotPath) {
+async function cdpTouchDrag(cdp, x1, y1, x2, y2, steps = 12) {
+  await cdp.send('Input.dispatchTouchEvent', {
+    type: 'touchStart',
+    touchPoints: [{ x: Math.round(x1), y: Math.round(y1), radiusX: 6, radiusY: 6, force: 1, id: 1 }],
+  });
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: [{ x: Math.round(x1 + (x2 - x1) * t), y: Math.round(y1 + (y2 - y1) * t), radiusX: 6, radiusY: 6, force: 1, id: 1 }],
+    });
+    await new Promise((r) => setTimeout(r, 16));
+  }
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+}
+
+async function assertVisibleNewsCards(page, label) {
+  const report = await page.evaluate(() => {
+    const effectiveOpacity = (el) => {
+      let cur = el;
+      let minOp = 1;
+      while (cur && cur !== document.body) {
+        const op = parseFloat(getComputedStyle(cur).opacity || '1');
+        if (!Number.isNaN(op)) minOp = Math.min(minOp, op);
+        cur = cur.parentElement;
+      }
+      return minOp;
+    };
+    const cards = Array.from(document.querySelectorAll('[data-testid^="newsResourceCard:"]'))
+      .map((el) => {
+        const r = el.getBoundingClientRect();
+        return {
+          id: el.getAttribute('data-testid'),
+          top: Math.round(r.top),
+          bottom: Math.round(r.bottom),
+          height: Math.round(r.height),
+          opacity: effectiveOpacity(el),
+        };
+      })
+      .filter((c) => c.height > 20 && c.bottom > 0 && c.top < window.innerHeight)
+      .sort((a, b) => a.top - b.top);
+    const invisibleInViewport = cards.filter((c) => c.opacity < 0.95);
+    const visibleInViewport = cards.filter((c) => c.opacity >= 0.95);
+    return {
+      inViewportCount: cards.length,
+      invisibleInViewport,
+      visibleCount: visibleInViewport.length,
+      firstVisibleTop: visibleInViewport[0]?.top ?? null,
+      cards: cards.slice(0, 6),
+    };
+  });
+  assert.ok(
+    report.inViewportCount > 0 && report.visibleCount > 0,
+    `Expected visible newsResourceCard in viewport (${label}), got ${JSON.stringify(report)}`
+  );
+  assert.deepEqual(
+    report.invisibleInViewport,
+    [],
+    `Found opacity<0.95 newsResourceCard stuck invisible in viewport (${label}): ${JSON.stringify(report)}`
+  );
+}
+
+async function smokeRenderDist(pw, browser, appName, distDir, screenshotPath) {
   const server = http.createServer((req, res) => {
     const pathname = decodeURIComponent(new URL(req.url || '/', 'http://127.0.0.1').pathname);
     res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
@@ -282,7 +344,9 @@ async function smokeRenderDist(browser, distDir, screenshotPath) {
   });
 
   let ctx = null;
+  let mobileCtx = null;
   try {
+    // 1. Desktop (1280x800) smoke + interactive journey
     ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1.0 });
     const page = await ctx.newPage();
     const pageErrors = [];
@@ -307,7 +371,7 @@ async function smokeRenderDist(browser, distDir, screenshotPath) {
     await page.waitForSelector('[data-luta-node]', { timeout: 30000 });
     await page.evaluate(async () => {
       if (document.fonts?.ready) await document.fonts.ready;
-      for (let i = 0; i < 10; i++) {
+      for (let i = 0; i < 12; i++) {
         await new Promise((r) => requestAnimationFrame(r));
       }
     });
@@ -317,13 +381,229 @@ async function smokeRenderDist(browser, distDir, screenshotPath) {
     assert.ok(nodeCount > 0, `Expected > 0 [data-luta-node] elements, got ${nodeCount}`);
     assert.equal(canvasCount, 0, `Expected 0 <canvas> elements, got ${canvasCount}`);
     assert.deepEqual(skikoRequests, [], `Expected 0 skiko requests, got ${skikoRequests.join(', ')}`);
+
+    if (appName === 'now-in-cmp') {
+      await page.waitForSelector(
+        '[data-testid="forYou:topicSelection"] [data-luta-clickable="true"], [data-testid^="newsResourceCard:"]',
+        { timeout: 20000 }
+      );
+      await page.waitForTimeout(500);
+      const desktopTopicGrid = page.locator('[data-testid="forYou:topicSelection"]').first();
+      if ((await desktopTopicGrid.count()) > 0) {
+        const composeBtn = desktopTopicGrid.locator('[data-luta-clickable="true"]').filter({ hasText: 'Compose' }).first();
+        const targetChip = (await composeBtn.count()) > 0 ? composeBtn : desktopTopicGrid.locator('[data-luta-clickable="true"]').first();
+        const cb = await targetChip.boundingBox();
+        assert.ok(cb, 'Expected clickable topic chip on desktop now-in-cmp');
+        await page.mouse.click(cb.x + cb.width * 0.3, cb.y + cb.height * 0.5);
+        await page.waitForTimeout(350);
+        const doneBtn = page.locator('button', { hasText: 'Done' }).first();
+        if ((await doneBtn.count()) > 0) {
+          const db = await doneBtn.boundingBox();
+          if (db) {
+            await page.mouse.click(db.x + db.width / 2, db.y + db.height / 2);
+          }
+        }
+        await page.waitForSelector('[data-testid^="newsResourceCard:"]', { timeout: 15000 });
+        await page.waitForTimeout(700);
+      }
+      await assertVisibleNewsCards(page, 'now-in-cmp desktop pre-scroll');
+      fs.mkdirSync(path.dirname(screenshotPath), { recursive: true });
+      await page.screenshot({ path: screenshotPath.replace(/\.png$/, '-initial.png') });
+
+      await page.mouse.move(640, 460);
+      for (let i = 0; i < 4; i++) {
+        await page.mouse.wheel(0, 260);
+        await page.waitForTimeout(60);
+      }
+      await page.waitForTimeout(350);
+      await assertVisibleNewsCards(page, 'now-in-cmp desktop post-scroll');
+      const settingsBtn = page.locator('[aria-label="Settings"]').first();
+      if ((await settingsBtn.count()) > 0) {
+        const box = await settingsBtn.boundingBox();
+        assert.ok(box && box.width > 0 && box.height > 0, 'now-in-cmp Settings button missing box');
+        await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+        await page.locator('[data-luta-overlay="dialog"]').waitFor({ state: 'visible', timeout: 5000 });
+        await page.keyboard.press('Escape');
+        await page.locator('[data-luta-overlay="dialog"]').waitFor({ state: 'detached', timeout: 5000 });
+      }
+      // Returning-user reload (localStorage persisted shouldHideOnboarding=true): top cards must appear at opacity=1 without scrolling
+      await page.reload({ waitUntil: 'domcontentloaded', timeout: 30000 });
+      await page.waitForSelector('[data-testid^="newsResourceCard:"]', { timeout: 20000 });
+      await page.waitForTimeout(800);
+      await assertVisibleNewsCards(page, 'now-in-cmp desktop returning-user reload');
+      console.log('[downstream:now-in-cmp] Desktop pre-scroll + post-scroll + Settings dialog + returning-user reload opacity=1 PASS');
+    }
+
     assert.deepEqual(linkageErrors, [], `Detected IrLinkageError: ${linkageErrors.join(' | ')}`);
     assert.deepEqual(pageErrors, [], `Detected pageerrors: ${pageErrors.join(' | ')}`);
 
     fs.mkdirSync(path.dirname(screenshotPath), { recursive: true });
     await page.screenshot({ path: screenshotPath });
+
+    // 2. Mobile Chromium (Pixel 7) viewport, tap highlight & real CDP touch scroll verification
+    const pixel7 = pw.devices['Pixel 7'];
+    mobileCtx = await browser.newContext({ ...pixel7 });
+    const mPage = await mobileCtx.newPage();
+    const mobileErrors = [];
+    mPage.on('pageerror', (err) => mobileErrors.push(err.message || String(err)));
+    await mPage.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
+    await mPage.waitForSelector('[data-luta-node]', { timeout: 30000 });
+    await mPage.waitForTimeout(1200);
+
+    const mobileMetrics = await mPage.evaluate(() => {
+      const vp = document.querySelector('[data-luta-viewport="true"]');
+      const vpRect = vp?.getBoundingClientRect();
+      const navItems = Array.from(document.querySelectorAll('[data-testid="NiaNavItem"]'));
+      const navBottoms = navItems.map((el) => el.getBoundingClientRect().bottom);
+      return {
+        innerWidth: window.innerWidth,
+        innerHeight: window.innerHeight,
+        vpHeight: vpRect?.height ?? 0,
+        nodes: document.querySelectorAll('[data-luta-node]').length,
+        canvases: document.querySelectorAll('canvas').length,
+        tapHighlight: vp ? getComputedStyle(vp).webkitTapHighlightColor : null,
+        navCount: navItems.length,
+        maxNavBottom: navBottoms.length ? Math.max(...navBottoms) : null,
+      };
+    });
+    assert.ok(mobileMetrics.nodes > 0 && mobileMetrics.canvases === 0, `Mobile render check failed (${appName}): ${JSON.stringify(mobileMetrics)}`);
+    assert.ok(Math.abs(mobileMetrics.vpHeight - mobileMetrics.innerHeight) <= 4, `Mobile viewport height mismatch (${appName}): ${JSON.stringify(mobileMetrics)}`);
+    assert.equal(mobileMetrics.tapHighlight, 'rgba(0, 0, 0, 0)', `Expected transparent tap highlight on mobile (${appName}): ${JSON.stringify(mobileMetrics)}`);
+    if (mobileMetrics.maxNavBottom !== null) {
+      assert.ok(
+        mobileMetrics.maxNavBottom <= mobileMetrics.innerHeight + 2,
+        `Mobile bottom NavigationBar clipped off-screen (${appName}): ${JSON.stringify(mobileMetrics)}`
+      );
+    }
+
+    if (appName === 'now-in-cmp') {
+      const cdp = await mobileCtx.newCDPSession(mPage);
+      const tapTouch = async (x, y) => {
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchStart',
+          touchPoints: [{ x: Math.round(x), y: Math.round(y), radiusX: 6, radiusY: 6, force: 1, id: 1 }],
+        });
+        await new Promise((r) => setTimeout(r, 35));
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      };
+
+      // 1. Horizontal CDP touch drag on onboarding LazyHorizontalGrid (if shown on fresh launch)
+      const topicGrid = mPage.locator('[data-testid="forYou:topicSelection"]').first();
+      if ((await topicGrid.count()) > 0) {
+        const tgBox = await topicGrid.boundingBox();
+        const firstTopicBtn = topicGrid.locator('button, [data-luta-clickable="true"]').first();
+        const beforeTopicBox = await firstTopicBtn.boundingBox();
+        assert.ok(tgBox && beforeTopicBox, 'Expected onboarding topic grid & chip box');
+        await cdpTouchDrag(cdp, tgBox.x + tgBox.width * 0.85, tgBox.y + tgBox.height * 0.5, tgBox.x + tgBox.width * 0.15, tgBox.y + tgBox.height * 0.5, 12);
+        await mPage.waitForTimeout(400);
+        const afterTopicX = await mPage.evaluate((prevText) => {
+          const grid = document.querySelector('[data-testid="forYou:topicSelection"]');
+          const hit = Array.from(grid?.querySelectorAll('[data-luta-node]') || []).find((el) => (el.textContent || '').trim() === prevText);
+          return hit ? hit.getBoundingClientRect().left : -9999;
+        }, (await firstTopicBtn.textContent() || '').trim());
+        assert.ok(afterTopicX < beforeTopicBox.x - 25, `now-in-cmp horizontal LazyHorizontalGrid touch drag failed (before=${beforeTopicBox.x}, after=${afterTopicX})`);
+
+        // Drag back and wait for fling decay before tapping Compose topic chip + Done
+        await cdpTouchDrag(cdp, tgBox.x + tgBox.width * 0.15, tgBox.y + tgBox.height * 0.5, tgBox.x + tgBox.width * 0.85, tgBox.y + tgBox.height * 0.5, 12);
+        await mPage.waitForTimeout(750);
+        const composeChip = topicGrid.locator('[data-luta-clickable="true"]').filter({ hasText: 'Compose' }).first();
+        const chipLoc = (await composeChip.count()) > 0 ? composeChip : topicGrid.locator('[data-luta-clickable="true"]').first();
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const chipBox = await chipLoc.boundingBox();
+          assert.ok(chipBox, 'Expected clickable topic chip');
+          await tapTouch(chipBox.x + chipBox.width * 0.3, chipBox.y + chipBox.height * 0.5);
+          await mPage.waitForTimeout(350);
+          if ((await chipLoc.getAttribute('aria-selected')) === 'true') break;
+        }
+        const mDoneBtn = mPage.locator('button', { hasText: 'Done' }).first();
+        if ((await mDoneBtn.count()) > 0) {
+          const db = await mDoneBtn.boundingBox();
+          if (db) {
+            await tapTouch(db.x + db.width / 2, db.y + db.height / 2);
+          }
+        }
+        await mPage.waitForSelector('[data-testid^="newsResourceCard:"]', { timeout: 15000 });
+        await mPage.waitForTimeout(800);
+      }
+
+      // 2. Assert top feed cards are visibly opaque BEFORE scrolling + capture pre-scroll screenshot
+      await assertVisibleNewsCards(mPage, 'now-in-cmp mobile pre-scroll');
+      await mPage.screenshot({ path: screenshotPath.replace(/\.png$/, '-mobile-initial.png') });
+
+      // 3. Vertical CDP touch scroll on For You LazyVerticalStaggeredGrid feed
+      const feedLoc = mPage.locator('[data-testid="forYou:feed"]').first();
+      const feedBox = await feedLoc.boundingBox();
+      assert.ok(feedBox && feedBox.height > 150, `Expected non-empty forYou:feed box, got ${JSON.stringify(feedBox)}`);
+      const firstCardLoc = mPage.locator('[data-testid^="newsResourceCard:"]').first();
+      const cardId = await firstCardLoc.getAttribute('data-testid');
+      const cardBeforeY = (await firstCardLoc.boundingBox())?.y ?? null;
+      assert.ok(cardId && cardBeforeY !== null, 'Expected visible newsResourceCard before mobile vertical scroll');
+      await cdpTouchDrag(cdp, feedBox.x + feedBox.width * 0.5, feedBox.y + feedBox.height * 0.82, feedBox.x + feedBox.width * 0.5, feedBox.y + feedBox.height * 0.18, 12);
+      await mPage.waitForTimeout(550);
+      const cardAfterY = await mPage.evaluate((tid) => {
+        const el = document.querySelector(`[data-testid="${tid}"]`);
+        return el ? el.getBoundingClientRect().top : -9999;
+      }, cardId);
+      assert.ok(cardAfterY < cardBeforeY - 35, `Mobile CDP vertical touch drag did not scroll now-in-cmp feed (before=${cardBeforeY}, after=${cardAfterY})`);
+      await assertVisibleNewsCards(mPage, 'now-in-cmp mobile post-scroll');
+
+      // 4. Post-scroll tap on TopAppBar Settings button (proves scrolled-off clipped cards don't hijack tap)
+      const mSettings = mPage.locator('[aria-label="Settings"]').first();
+      if ((await mSettings.count()) > 0) {
+        const sb = await mSettings.boundingBox();
+        await tapTouch(sb.x + sb.width / 2, sb.y + sb.height / 2);
+        await mPage.locator('[data-luta-overlay="dialog"]').waitFor({ state: 'visible', timeout: 5000 });
+        await tapTouch(12, 12); // click-up backdrop dismiss
+        await mPage.locator('[data-luta-overlay="dialog"]').waitFor({ state: 'detached', timeout: 5000 });
+      }
+
+      // 5. Tap bottom NavigationBar "Interests" item
+      const interestsNav = mPage.locator('[data-testid="NiaNavItem"]').filter({ hasText: 'Interests' }).first();
+      if ((await interestsNav.count()) > 0) {
+        const ib = await interestsNav.boundingBox();
+        await tapTouch(ib.x + ib.width / 2, ib.y + ib.height / 2);
+        await mPage.waitForTimeout(600);
+      }
+
+      // 6. Returning-user reload on mobile: top feed cards must appear at opacity=1 without scrolling
+      await mPage.reload({ waitUntil: 'domcontentloaded', timeout: 30000 });
+      await mPage.waitForSelector('[data-testid^="newsResourceCard:"]', { timeout: 20000 });
+      await mPage.waitForTimeout(800);
+      await assertVisibleNewsCards(mPage, 'now-in-cmp mobile returning-user reload');
+
+      console.log(`[downstream:now-in-cmp] Mobile Pixel 7 horizontal grid + topic/Done + pre/post-scroll opacity=1 + returning-user reload + Settings dialog + Interests nav PASS (maxNavBottom=${mobileMetrics.maxNavBottom}/${mobileMetrics.innerHeight})`);
+    } else if (appName === 'compose-material-3-gallery') {
+      const cdp = await mobileCtx.newCDPSession(mPage);
+      const beforeScrollSnap = await mPage.evaluate(() => {
+        const items = Array.from(document.querySelectorAll('[data-luta-node]'))
+          .filter((el) => {
+            const r = el.getBoundingClientRect();
+            return r.width > 120 && r.height >= 40 && r.height < 420 && r.top >= 120 && r.bottom <= window.innerHeight - 60 && (el.textContent || '').trim().length > 6;
+          })
+          .map((el) => ({ id: el.getAttribute('data-luta-node'), top: el.getBoundingClientRect().top }));
+        return items.slice(0, 6);
+      });
+      await cdpTouchDrag(cdp, mobileMetrics.innerWidth * 0.5, mobileMetrics.innerHeight * 0.72, mobileMetrics.innerWidth * 0.5, mobileMetrics.innerHeight * 0.22, 12);
+      await mPage.waitForTimeout(500);
+      const movedUp = await mPage.evaluate((before) => {
+        return before.some((item) => {
+          const el = document.querySelector(`[data-luta-node="${item.id}"]`);
+          if (!el) return true;
+          return el.getBoundingClientRect().top < item.top - 25;
+        });
+      }, beforeScrollSnap);
+      if (beforeScrollSnap.length > 0) {
+        assert.equal(movedUp, true, `Mobile CDP touch drag did not scroll ${appName} (tracked ${beforeScrollSnap.length} items)`);
+      }
+      console.log(`[downstream:${appName}] Mobile Pixel 7 viewport + touch scroll PASS`);
+    }
+
+    assert.deepEqual(mobileErrors, [], `Mobile pageerrors (${appName}): ${mobileErrors.join(' | ')}`);
+    const mobileShot = screenshotPath.replace(/\.png$/, '-mobile.png');
+    await mPage.screenshot({ path: mobileShot });
     return { nodeCount };
   } finally {
+    if (mobileCtx) await mobileCtx.close().catch(() => {});
     if (ctx) await ctx.close().catch(() => {});
     try { server.closeAllConnections?.(); } catch (_) {}
     await new Promise((resolve) => server.close(() => resolve()));
@@ -341,6 +621,8 @@ function runGradle(app, initScript, coreVersion, pluginVersion, taskArgs) {
     `-Dluta.repoDir=${REPO_ROOT}`,
     `-Dluta.pluginVersion=${pluginVersion}`,
     `-Pluta.coreVersion=${coreVersion}`,
+    '--max-workers=1',
+    '--no-parallel',
     '--no-configuration-cache',
     ...taskArgs,
   ];
@@ -389,6 +671,7 @@ async function main() {
 
   const reportRoot = path.join(REPO_ROOT, 'build', 'reports', 'luta', 'downstream');
   const results = [];
+  let pw = null;
   let browser = null;
 
   try {
@@ -435,11 +718,11 @@ async function main() {
         if (!opts.skipBrowser) {
           assert.ok(fs.existsSync(distDir), `Production dist missing for browser smoke: ${distDir}`);
           if (!browser) {
-            const pw = loadPlaywright();
+            pw = loadPlaywright();
             browser = await launchChromium(pw.chromium);
           }
           const screenshotPath = path.join(reportRoot, `${app.name}.png`);
-          const { nodeCount } = await smokeRenderDist(browser, distDir, screenshotPath);
+          const { nodeCount } = await smokeRenderDist(pw, browser, app.name, distDir, screenshotPath);
           record.domNodes = nodeCount;
           record.browser = 'PASS';
         }

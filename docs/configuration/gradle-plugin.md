@@ -1,6 +1,6 @@
 # Gradle Plugin DSL
 
-Applying `id("io.github.aryapreetam.luta") version "0.1.0"` requires no configuration block for default behavior (`Engine.DOM`, `Optimization.Safe`, `emitAssetManifest = false`, `ReloadMode.HMR`, port `5173`, Vite `8.3.4`).
+Applying `id("io.github.aryapreetam.luta") version "0.1.1"` requires no configuration block for default behavior (`Engine.DOM`, `Optimization.Safe`, `emitAssetManifest = false`, `ReloadMode.HMR`, port `5173`, Vite `8.3.4`).
 
 ## Full Configuration Example
 
@@ -122,7 +122,7 @@ For local core engine development, override the substituted core group or versio
 ```bash
 ./gradlew wasmJsBrowserDistribution \
   -Pluta.coreGroup=io.github.aryapreetam.luta \
-  -Pluta.coreVersion=0.1.0
+  -Pluta.coreVersion=0.1.1
 ```
 
 When `luta.coreVersion` ends with `-SNAPSHOT`, Luta sets `cacheChangingModulesFor(0, "seconds")` on web configurations.

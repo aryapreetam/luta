@@ -6,7 +6,7 @@ categories:
   - Architecture
 ---
 
-# Luta `0.1.0`: Compose Multiplatform `1.13.0`, Kotlin `2.5.0`, and Browser Completeness
+# Luta `0.1.0`: Compose Multiplatform `1.13.0`, Kotlin `2.5.0`, and Browser Runtime Updates
 
 Luta `0.1.0` moves the zero-Skiko DOM web engine from Compose Multiplatform `1.10.1` to `1.13.0`. Core web artifacts compile on Kotlin `2.4.20` and run with both Kotlin `2.4.20` and Kotlin `2.5.0` consumer apps, with `0 B` `skiko.wasm` and `0` modifications outside `core/compose/ui/{ui,ui-graphics,ui-skiko}/src/webMain/`.
 
