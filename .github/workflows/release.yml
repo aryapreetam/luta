@@ -49,6 +49,9 @@ jobs:
       - name: Audit Upstream Owner / OwnedLayer / Focus Contract
         run: python3 scripts/audit-owner-contract.py
 
+      - name: Verify Release Readiness, Changelog & Docs Consistency
+        run: node scripts/check-release-readiness.mjs --ci --self-test
+
       - name: Read release coordinates from gradle.properties and version catalog
         id: meta
         run: |

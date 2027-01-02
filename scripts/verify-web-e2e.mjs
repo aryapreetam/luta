@@ -343,6 +343,9 @@ async function openTargetPage(browser, url, contextOptions = null) {
 
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
   await page.waitForSelector('[data-luta-node]', { timeout: 30000 });
+  if (pageErrors.length > 0) {
+    assert.fail(`Uncaught pageerror(s) during initial load of ${url}: ${pageErrors.join(' | ')}`);
+  }
   await page.evaluate(async () => {
     if (document.fonts?.ready) await document.fonts.ready;
     const root = document.querySelector('#root') || document.body;
@@ -368,6 +371,9 @@ async function openTargetPage(browser, url, contextOptions = null) {
   const canvasCount = await page.locator('canvas').count();
   assert.equal(canvasCount, 0, `Expected 0 <canvas> elements, found ${canvasCount}`);
   assert.deepEqual(skikoRequests, [], `Expected 0 skiko requests, got ${skikoRequests.join(', ')}`);
+  if (pageErrors.length > 0) {
+    assert.fail(`Uncaught pageerror(s) during initial settle of ${url}: ${pageErrors.join(' | ')}`);
+  }
 
   return { context, page, pageErrors, consoleWarnings };
 }
@@ -503,7 +509,15 @@ async function ensureVisibleByTouchDrag(page, cdp, testId) {
 
 async function clickByTestId(page, testId) {
   const loc = page.locator(`[data-testid="${testId}"]`).first();
-  await loc.waitFor({ state: 'attached', timeout: 10000 });
+  try {
+    await loc.waitFor({ state: 'attached', timeout: 10000 });
+  } catch (err) {
+    const diag = await page.evaluate(() => ({
+      lutaNodes: document.querySelectorAll('[data-luta-node]').length,
+      sampleTestIds: Array.from(document.querySelectorAll('[data-testid]')).slice(0, 10).map((e) => e.getAttribute('data-testid')),
+    })).catch(() => null);
+    throw new Error(`${err.message || err} | DOM diag=${JSON.stringify(diag)}`);
+  }
   const viewport = page.viewportSize() || { width: 1280, height: 800 };
   let scrolled = false;
   for (let attempt = 0; attempt < 30; attempt++) {
