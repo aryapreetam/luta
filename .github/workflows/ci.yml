@@ -3,8 +3,6 @@ name: CI
 on:
   pull_request:
     branches: [ main ]
-  push:
-    branches: [ main ]
   workflow_dispatch:
 
 concurrency:
@@ -16,63 +14,150 @@ env:
   PLAYWRIGHT_VERSION: '1.58.2'
 
 jobs:
+  changes:
+    name: Classify Changed Paths
+    runs-on: ubuntu-24.04
+    outputs:
+      run_plugin: ${{ steps.classify.outputs.run_plugin }}
+      run_web_e2e: ${{ steps.classify.outputs.run_web_e2e }}
+      core_changed: ${{ steps.classify.outputs.core_changed }}
+    steps:
+      - name: Checkout repository metadata (no submodules)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          submodules: false
+
+      - name: Classify affected test gates
+        id: classify
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "run_plugin=true" >> "$GITHUB_OUTPUT"
+            echo "run_web_e2e=true" >> "$GITHUB_OUTPUT"
+            echo "core_changed=false" >> "$GITHUB_OUTPUT"
+            echo "workflow_dispatch: running full plugin and web E2E suites."
+            exit 0
+          fi
+
+          BASE_SHA="${{ github.event.pull_request.base.sha }}"
+          if [ -z "$BASE_SHA" ]; then
+            BASE_SHA="HEAD~1"
+          fi
+          CHANGED=$(git diff --name-only "$BASE_SHA"...HEAD)
+          echo "Changed files:"
+          echo "$CHANGED"
+
+          RUN_PLUGIN=false
+          RUN_WEB_E2E=false
+          CORE_CHANGED=false
+
+          if echo "$CHANGED" | grep -Eq '^(luta-plugin/|gradle/|gradle\.properties$|settings\.gradle\.kts$|build\.gradle\.kts$|\.github/workflows/ci\.yml$)'; then
+            RUN_PLUGIN=true
+          fi
+          if echo "$CHANGED" | grep -Eq '^(core$|core/|luta-plugin/|samples/|tests/|gradle/|gradle\.properties$|settings\.gradle\.kts$|build\.gradle\.kts$|scripts/verify-web-e2e\.mjs$|scripts/package-core-web\.py$|scripts/audit-owner-contract\.py$|\.github/workflows/ci\.yml$)'; then
+            RUN_WEB_E2E=true
+          fi
+          if echo "$CHANGED" | grep -Eq '^(core$|core/)'; then
+            CORE_CHANGED=true
+          fi
+
+          echo "run_plugin=${RUN_PLUGIN}" >> "$GITHUB_OUTPUT"
+          echo "run_web_e2e=${RUN_WEB_E2E}" >> "$GITHUB_OUTPUT"
+          echo "core_changed=${CORE_CHANGED}" >> "$GITHUB_OUTPUT"
+          echo "Decision: run_plugin=${RUN_PLUGIN}, run_web_e2e=${RUN_WEB_E2E}, core_changed=${CORE_CHANGED}"
+
   plugin-tests:
     name: Plugin Unit & Functional Tests
+    needs: [ changes ]
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Set up JDK
-        uses: actions/setup-java@v5
         with:
-          distribution: 'zulu'
-          java-version: ${{ env.JAVA_VERSION }}
+          fetch-depth: 2
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: '20'
 
+      - name: Run Release Readiness, Changelog & Script Syntax Lint
+        run: |
+          node scripts/check-release-readiness.mjs --ci --self-test
+          for f in scripts/*.mjs scripts/lib/*.mjs; do
+            [ -f "$f" ] && node --check "$f"
+          done
+
+      - name: Set up JDK
+        if: needs.changes.outputs.run_plugin == 'true'
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'zulu'
+          java-version: ${{ env.JAVA_VERSION }}
+
       - name: Setup Gradle
+        if: needs.changes.outputs.run_plugin == 'true'
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Run Release Readiness, Changelog & Docs Lint
-        run: node scripts/check-release-readiness.mjs --ci --self-test
-
       - name: Run luta-plugin check
+        if: needs.changes.outputs.run_plugin == 'true'
         run: ./gradlew -p luta-plugin check --no-configuration-cache
+
+      - name: Skip plugin Gradle suite (docs/helper-only PR fast path)
+        if: needs.changes.outputs.run_plugin != 'true'
+        run: |
+          echo "Fast path - no luta-plugin or Gradle build inputs changed."
 
   web-parity-and-e2e:
     name: Web Parity, Input Matrix E2E & Zero-Skiko Gate
+    needs: [ changes ]
     runs-on: ubuntu-24.04
     steps:
-      - name: Checkout repository with core submodule
+      - name: Checkout repository (fast path, no submodules)
+        if: needs.changes.outputs.run_web_e2e != 'true'
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0
-          submodules: true
+          fetch-depth: 2
+          submodules: false
 
-      - name: Set up JDK
-        uses: actions/setup-java@v5
+      - name: Checkout repository with core submodule
+        if: needs.changes.outputs.run_web_e2e == 'true'
+        uses: actions/checkout@v4
         with:
-          distribution: 'zulu'
-          java-version: ${{ env.JAVA_VERSION }}
+          fetch-depth: 2
+          submodules: true
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: '20'
 
+      - name: Run Fast-Path Script & Readiness Verification
+        if: needs.changes.outputs.run_web_e2e != 'true'
+        run: |
+          node scripts/check-release-readiness.mjs --ci --self-test
+          echo "Fast path: no engine, plugin, sample, or E2E inputs changed."
+
+      - name: Set up JDK
+        if: needs.changes.outputs.run_web_e2e == 'true'
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'zulu'
+          java-version: ${{ env.JAVA_VERSION }}
+
       - name: Set up Python
+        if: needs.changes.outputs.run_web_e2e == 'true'
         uses: actions/setup-python@v5
         with:
           python-version: '3.x'
 
       - name: Setup Gradle
+        if: needs.changes.outputs.run_web_e2e == 'true'
         uses: gradle/actions/setup-gradle@v4
 
       - name: Ensure Luta core artifacts exist in Central or local Maven
+        if: needs.changes.outputs.run_web_e2e == 'true'
         run: |
           set -euo pipefail
           LIB_GROUP=$(grep '^libGroup=' gradle.properties | cut -d'=' -f2 | tr -d '[:space:]')
@@ -80,17 +165,7 @@ jobs:
           COMPOSE_VERSION=$(grep '^compose = ' gradle/libs.versions.toml | cut -d'"' -f2 | tr -d '[:space:]')
           GROUP_PATH="${LIB_GROUP//.//}"
           POM_URL="https://repo1.maven.org/maven2/${GROUP_PATH}/ui/${LIB_VERSION}/ui-${LIB_VERSION}.pom"
-
-          CORE_CHANGED=false
-          if [ "${{ github.event_name }}" = "pull_request" ] && [ -n "${{ github.event.pull_request.base.sha }}" ]; then
-            if git diff --name-only "${{ github.event.pull_request.base.sha }}" HEAD -- core | grep -q .; then
-              CORE_CHANGED=true
-            fi
-          elif git rev-parse -q --verify HEAD~1 >/dev/null 2>&1; then
-            if git diff --name-only HEAD~1 HEAD -- core | grep -q .; then
-              CORE_CHANGED=true
-            fi
-          fi
+          CORE_CHANGED="${{ needs.changes.outputs.core_changed }}"
 
           if [ "$CORE_CHANGED" = "false" ] && curl -fsI "$POM_URL" >/dev/null 2>&1; then
             echo "Found ${LIB_GROUP}:ui:${LIB_VERSION} on Maven Central and core/ unchanged."
@@ -131,24 +206,30 @@ jobs:
             --install-local
 
       - name: Cache Playwright Browsers (Chromium, WebKit, Firefox)
+        if: needs.changes.outputs.run_web_e2e == 'true'
         uses: actions/cache@v4
         with:
           path: ~/.cache/ms-playwright
           key: ms-playwright-${{ runner.os }}-${{ env.PLAYWRIGHT_VERSION }}-all
 
       - name: Install Playwright Core & Browsers (Chromium, WebKit, Firefox)
+        if: needs.changes.outputs.run_web_e2e == 'true'
+        timeout-minutes: 6
         run: |
           mkdir -p "$HOME/.luta/tools/playwright-core-${{ env.PLAYWRIGHT_VERSION }}"
           npm install --no-audit --no-fund --prefix "$HOME/.luta/tools/playwright-core-${{ env.PLAYWRIGHT_VERSION }}" "playwright-core@${{ env.PLAYWRIGHT_VERSION }}"
           "$HOME/.luta/tools/playwright-core-${{ env.PLAYWRIGHT_VERSION }}/node_modules/.bin/playwright-core" install chromium webkit firefox --with-deps
 
       - name: Audit Upstream Owner / OwnedLayer / Focus Contract
+        if: needs.changes.outputs.run_web_e2e == 'true'
         run: python3 scripts/audit-owner-contract.py
 
       - name: Run Automated JS vs Wasm Parity Gate
+        if: needs.changes.outputs.run_web_e2e == 'true'
         run: ./gradlew :samples:starter:verifyWebParity :samples:playground:verifyWebParity :tests:web-e2e:verifyWebParity --no-configuration-cache
 
       - name: Build & Validate Production Wasm Distributions (Safe Default + Zero-Skiko)
+        if: needs.changes.outputs.run_web_e2e == 'true'
         run: |
           ./gradlew :samples:starter:wasmJsBrowserDistribution :tests:web-e2e:wasmJsBrowserDistribution --no-configuration-cache
           SKIKO=$(find samples/starter/build/dist tests/web-e2e/build/dist -name "skiko.wasm")
@@ -159,9 +240,11 @@ jobs:
           echo "Verified 0 B skiko.wasm and validateWasmBinary PASS across production distributions"
 
       - name: Run Web E2E Suite (Playground + Input Matrix + CSS Layout/CSP + Prod Wasm Compliance across Chromium/WebKit/Firefox)
+        if: needs.changes.outputs.run_web_e2e == 'true'
         run: node scripts/verify-web-e2e.mjs --phase2 --prod-wasm --browsers chromium,webkit,firefox
 
       - name: Verify Kotlin 2.5.0 Engine.DOM Smoke (Starter + Zero-Skiko)
+        if: needs.changes.outputs.run_web_e2e == 'true'
         run: |
           ./gradlew :samples:starter:wasmJsBrowserDistribution -PcmpProfile=1.13-k25 --max-workers=1 --no-parallel --no-configuration-cache
           SKIKO=$(find samples/starter/build/dist -name "skiko.wasm")
@@ -172,7 +255,7 @@ jobs:
           echo "Verified Kotlin 2.5.0 Engine.DOM starter build and 0 B skiko.wasm"
 
       - name: Upload Web Parity Reports
-        if: always()
+        if: always() && needs.changes.outputs.run_web_e2e == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: web-parity-reports

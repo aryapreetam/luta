@@ -31,7 +31,9 @@ kotlin {
         commonMain.dependencies {
             implementation(libs.compose.runtime)
             implementation(libs.compose.foundation)
+            implementation(libs.compose.animation)
             implementation(libs.compose.ui)
+            implementation(libs.compose.material3)
             implementation("org.jetbrains.androidx.navigationevent:navigationevent-compose:1.1.0")
         }
     }

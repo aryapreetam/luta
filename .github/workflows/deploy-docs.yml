@@ -65,6 +65,14 @@ jobs:
             exit 0
           fi
 
+          if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref_type }}" != "tag" ]; then
+            if git describe --exact-match --tags --match 'v*' HEAD >/dev/null 2>&1; then
+              echo "HEAD is already a tagged release commit; skipping duplicate push:main Pages deploy (handled by tags: ['v*'])."
+              echo "should_deploy=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+
           LIB_VERSION=$(grep '^libVersion=' gradle.properties | cut -d'=' -f2 | tr -d '[:space:]')
           EXPECTED_TAG="v${LIB_VERSION}"
           if git rev-parse -q --verify "refs/tags/${EXPECTED_TAG}" >/dev/null; then

@@ -258,16 +258,40 @@ function git(args, cwd = REPO_ROOT) {
 function checkCoreSubmoduleInvariant(repoRoot) {
   const coreDir = path.join(repoRoot, 'core');
   if (!fs.existsSync(path.join(coreDir, '.git'))) return [];
-  const status = git(['status', '--porcelain'], coreDir);
-  if (!status) return [];
+  const status = execFileSync('git', ['status', '--porcelain'], {
+    cwd: coreDir,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  if (!status.trim()) return [];
   const violations = status
     .split(/\r?\n/)
-    .map((line) => line.slice(3).trim())
+    .filter((line) => line.length >= 4)
+    .map((line) => line.slice(3).trim().replace(/^.* -> /, ''))
     .filter((f) => f && !/^compose\/ui\/(ui|ui-graphics|ui-skiko)\/src\/webMain\//.test(f));
   if (violations.length > 0) {
     return [`core/ submodule has modified files outside webMain/: ${violations.join(', ')}`];
   }
   return [];
+}
+
+const REQUIRED_STATUS_CHECKS = [
+  'Plugin Unit & Functional Tests',
+  'Web Parity, Input Matrix E2E & Zero-Skiko Gate',
+];
+
+export function evaluateCommitCheckRuns(checkRuns) {
+  const missingOrFailed = [];
+  for (const requiredName of REQUIRED_STATUS_CHECKS) {
+    const matching = (checkRuns || []).filter((r) => r.name === requiredName);
+    const passed = matching.some((r) => r.status === 'completed' && r.conclusion === 'success');
+    if (!passed) {
+      const latest = matching[matching.length - 1];
+      const state = latest ? `${latest.status}/${latest.conclusion}` : 'missing';
+      missingOrFailed.push(`${requiredName} (${state})`);
+    }
+  }
+  return missingOrFailed;
 }
 
 function runPreTagChecks(repoRoot, libVersion, allowDirty) {
@@ -301,23 +325,23 @@ function runPreTagChecks(repoRoot, libVersion, allowDirty) {
     errors.push(`Current branch is '${currentBranch}'; cut release tags from 'main' after PR CI passes.`);
   }
 
-  // Verify green CI on HEAD via gh CLI if available
+  // Verify green required commit check-runs on HEAD via gh api (works with PR-only CI)
   try {
     const headSha = git(['rev-parse', 'HEAD'], repoRoot);
     const raw = execFileSync(
       'gh',
-      ['run', 'list', '--branch', 'main', '--workflow=ci.yml', '--limit', '5', '--json', 'headSha,conclusion,status,url'],
+      ['api', `repos/:owner/:repo/commits/${headSha}/check-runs`, '--jq', '.check_runs'],
       { cwd: repoRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }
     );
-    const runs = JSON.parse(raw);
-    const green = runs.find((r) => r.headSha === headSha && r.status === 'completed' && r.conclusion === 'success');
-    if (!green) {
+    const checkRuns = JSON.parse(raw);
+    const failedChecks = evaluateCommitCheckRuns(checkRuns);
+    if (failedChecks.length > 0) {
       errors.push(
-        `No green CI workflow run found on GitHub for main HEAD ${headSha.slice(0, 7)}. Merge via PR and wait for CI before tagging v${libVersion}.`
+        `Commit ${headSha.slice(0, 7)} is missing green required GitHub check-runs: ${failedChecks.join(', ')}. Wait for PR CI checks to pass before tagging v${libVersion}.`
       );
     }
   } catch (err) {
-    errors.push(`Unable to verify green GitHub CI run via 'gh' CLI: ${err.message || err}`);
+    errors.push(`Unable to verify green GitHub commit check-runs via 'gh api': ${err.message || err}`);
   }
 
   return errors;
@@ -359,7 +383,22 @@ function runSelfTests() {
   assert.ok(badDocs.some((e) => e.includes('README.md')), 'Self-test failed: expected stale plugin version rejection');
   assert.ok(badDocs.some((e) => e.includes('settings.gradle.kts')), 'Self-test failed: expected stale settings.gradle.kts rejection');
 
-  console.log('[release-readiness] Self-tests PASS (5 negative guards verified).');
+  // 5. Commit check-runs matcher accepts both green checks and rejects partial/missing checks
+  assert.deepEqual(
+    evaluateCommitCheckRuns([
+      { name: 'Plugin Unit & Functional Tests', status: 'completed', conclusion: 'success' },
+      { name: 'Web Parity, Input Matrix E2E & Zero-Skiko Gate', status: 'completed', conclusion: 'success' },
+    ]),
+    [],
+    'Self-test failed: expected both green check-runs to pass'
+  );
+  const partialChecks = evaluateCommitCheckRuns([
+    { name: 'Plugin Unit & Functional Tests', status: 'completed', conclusion: 'success' },
+    { name: 'Web Parity, Input Matrix E2E & Zero-Skiko Gate', status: 'completed', conclusion: 'failure' },
+  ]);
+  assert.equal(partialChecks.length, 1, 'Self-test failed: expected failing check-run to be flagged');
+
+  console.log('[release-readiness] Self-tests PASS (6 guards verified).');
 }
 
 function main() {

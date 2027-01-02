@@ -1002,4 +1002,145 @@ class LutaPluginFunctionalTest {
             assertTrue(failRes.output.contains("Invalid -Pluta.emitAssetManifest='maybe'. Expected true or false."), failRes.output)
         }
     }
+
+    @Test
+    fun `verifyCanvasParity registers on wasmJs target, honors CLI overrides with CC reuse, and fails without wasmJs`() {
+        withTestProject(
+            """
+            import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
+            import io.github.aryapreetam.luta.gradle.VerifyCanvasParityTask
+
+            plugins {
+                kotlin("multiplatform")
+                id("io.github.aryapreetam.luta")
+            }
+
+            repositories { mavenCentral() }
+
+            kotlin {
+                @OptIn(ExperimentalWasmDsl::class)
+                wasmJs {
+                    browser()
+                    binaries.executable()
+                }
+            }
+
+            tasks.register("inspectCanvasParityTask") {
+                val taskProvider = tasks.named("verifyCanvasParity", VerifyCanvasParityTask::class.java)
+                val vps = taskProvider.flatMap { it.viewports }
+                val dprs = taskProvider.flatMap { it.dprs }
+                val q = taskProvider.flatMap { it.query }
+                val refresh = taskProvider.flatMap { it.refreshCanvasBaseline }
+                val maxDiff = taskProvider.flatMap { it.maxDiffPercent }
+                val baseline = taskProvider.flatMap { it.canvasBaselineDirectory }.map { it.asFile.name }
+                doLast {
+                    println("VPS=" + vps.get().joinToString(","))
+                    println("DPRS=" + dprs.get().joinToString(","))
+                    println("QUERY=" + q.get())
+                    println("REFRESH=" + refresh.get())
+                    println("MAX_DIFF=" + maxDiff.orNull)
+                    println("BASELINE=" + baseline.get())
+                }
+            }
+            """
+        ) { projectDir ->
+            val run1 = GradleRunner.create()
+                .withProjectDir(projectDir)
+                .withPluginClasspath()
+                .withArguments("inspectCanvasParityTask", "--configuration-cache")
+                .build()
+            assertTrue(run1.output.contains("VPS=desktop,mobile"), run1.output)
+            assertTrue(run1.output.contains("DPRS=1.0,2.0"), run1.output)
+            assertTrue(run1.output.contains("QUERY="), run1.output)
+            assertTrue(run1.output.contains("REFRESH=false"), run1.output)
+            assertTrue(run1.output.contains("MAX_DIFF=null"), run1.output)
+            assertTrue(run1.output.contains("BASELINE=luta-canvas-baseline"), run1.output)
+
+            val run2 = GradleRunner.create()
+                .withProjectDir(projectDir)
+                .withPluginClasspath()
+                .withArguments("inspectCanvasParityTask", "--configuration-cache")
+                .build()
+            assertTrue(run2.output.contains("Reusing configuration cache."), run2.output)
+
+            val overrideRes = GradleRunner.create()
+                .withProjectDir(projectDir)
+                .withPluginClasspath()
+                .withArguments(
+                    "inspectCanvasParityTask",
+                    "-Pluta.canvasParity.viewports=desktop",
+                    "-Pluta.canvasParity.dprs=2",
+                    "-Pluta.canvasParity.query=?scene=torture",
+                    "-Pluta.canvasParity.refresh=true",
+                    "-Pluta.canvasParity.maxDiffPercent=5.5",
+                    "-Pluta.canvasParity.baselineDir=custom-canvas-dist",
+                    "--configuration-cache"
+                )
+                .build()
+            assertTrue(overrideRes.output.contains("VPS=desktop"), overrideRes.output)
+            assertTrue(overrideRes.output.contains("DPRS=2.0"), overrideRes.output)
+            assertTrue(overrideRes.output.contains("QUERY=?scene=torture"), overrideRes.output)
+            assertTrue(overrideRes.output.contains("REFRESH=true"), overrideRes.output)
+            assertTrue(overrideRes.output.contains("MAX_DIFF=5.5"), overrideRes.output)
+            assertTrue(overrideRes.output.contains("BASELINE=custom-canvas-dist"), overrideRes.output)
+        }
+
+        withTestProject(
+            """
+            plugins {
+                id("io.github.aryapreetam.luta")
+            }
+            """
+        ) { projectDir ->
+            val failRes = GradleRunner.create()
+                .withProjectDir(projectDir)
+                .withPluginClasspath()
+                .withArguments("verifyCanvasParity")
+                .buildAndFail()
+            assertTrue(failRes.output.contains("Kotlin target 'wasmJs' with binaries.executable() is required"), failRes.output)
+        }
+    }
+
+    @Test
+    fun `CLI engine CANVAS override coexists with DOM-only devServer, optimization, and emitAssetManifest DSL blocks`() {
+        withTestProject(
+            """
+            import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
+            import io.github.aryapreetam.luta.gradle.Optimization
+            import io.github.aryapreetam.luta.gradle.ReloadMode
+
+            plugins {
+                kotlin("multiplatform")
+                id("io.github.aryapreetam.luta")
+            }
+
+            repositories { mavenCentral() }
+
+            luta {
+                optimization.set(Optimization.Aggressive)
+                emitAssetManifest.set(true)
+                devServer {
+                    reloadMode.set(ReloadMode.HMR)
+                    port.set(5179)
+                }
+            }
+
+            kotlin {
+                @OptIn(ExperimentalWasmDsl::class)
+                wasmJs {
+                    browser()
+                    binaries.executable()
+                }
+            }
+            """
+        ) { projectDir ->
+            val res = GradleRunner.create()
+                .withProjectDir(projectDir)
+                .withPluginClasspath()
+                .withArguments("tasks", "-Pluta.engine=CANVAS")
+                .build()
+            assertTrue(res.output.contains("BUILD SUCCESSFUL"), res.output)
+            assertFalse(res.output.contains("verifyCanvasParity"), "Expected DOM tasks skipped under -Pluta.engine=CANVAS")
+        }
+    }
 }

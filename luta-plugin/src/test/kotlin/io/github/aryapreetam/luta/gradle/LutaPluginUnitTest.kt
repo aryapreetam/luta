@@ -637,10 +637,93 @@ class LutaPluginUnitTest {
     }
 
     @Test
+    fun `CanvasParityScriptGenerator emits valid ESM script, JSON config, and accurate AA-tolerant PNG diff`() {
+        val tempDir = Files.createTempDirectory("luta-canvas-parity-unit").toFile()
+        try {
+            val runnerFile = tempDir.resolve("run-canvas-parity.mjs")
+            CanvasParityScriptGenerator.generateRunnerScript(runnerFile)
+            assertTrue(runnerFile.isFile)
+
+            val domDir = tempDir.resolve("dom").apply { mkdirs() }
+            val canvasDir = tempDir.resolve("canvas").apply { mkdirs() }
+            val reportDir = tempDir.resolve("report")
+            val configFile = tempDir.resolve("canvas-parity-config.json")
+            CanvasParityScriptGenerator.writeConfigJson(
+                configFile,
+                CanvasParityRunConfig(
+                    projectName = "demo-app",
+                    domDistDir = domDir,
+                    canvasDistDir = canvasDir,
+                    reportDir = reportDir,
+                    viewports = listOf("desktop", "mobile"),
+                    dprs = listOf(1.0, 2.0),
+                    channelTolerance = 24,
+                    maxDiffPercent = null,
+                    timeoutMs = 30000,
+                    query = "",
+                    playwrightSearchPaths = listOf(tempDir.resolve("node_modules").absolutePath),
+                )
+            )
+            val cfgText = configFile.readText()
+            assertTrue(cfgText.contains(""""projectName": "demo-app""""))
+            assertTrue(cfgText.contains(""""dprs": [1.0, 2.0]"""))
+
+            val isWindows = System.getProperty("os.name").lowercase().contains("windows")
+            val nodeBin = if (isWindows) "node.exe" else "node"
+
+            val syntaxProc = ProcessBuilder(nodeBin, "--check", runnerFile.absolutePath)
+                .redirectErrorStream(true)
+                .start()
+            val syntaxOut = syntaxProc.inputStream.bufferedReader().readText()
+            assertTrue(syntaxProc.waitFor() == 0, "node --check failed: $syntaxOut")
+
+            val helperTest = tempDir.resolve("test-canvas-helpers.mjs")
+            val runnerUrl = runnerFile.toURI().toString()
+            helperTest.writeText(
+                """
+                import assert from 'node:assert/strict';
+                import { encodePngRgba, decodePng, diffAndStitchPngs, isSkikoArtifactName } from '$runnerUrl';
+                const w = 12, h = 12;
+                const a = new Uint8Array(w * h * 4).fill(245);
+                const b = new Uint8Array(a);
+                for (let y = 2; y < 5; y++) for (let x = 2; x < 5; x++) {
+                  const i = (y * w + x) * 4;
+                  a[i] = 30; a[i+1] = 60; a[i+2] = 200; a[i+3] = 255;
+                  b[i] = 30; b[i+1] = 60; b[i+2] = 200; b[i+3] = 255;
+                }
+                b[(2 * w + 5) * 4] = 235; // delta 10 -> AA only
+                b[(8 * w + 8) * 4] = 10;  // delta 235 -> real diff
+                const diff = diffAndStitchPngs(encodePngRgba(w, h, a), encodePngRgba(w, h, b), { channelTolerance: 24 });
+                assert.equal(diff.diffPixels, 1);
+                assert.equal(diff.aaOnlyPixels, 1);
+                assert.equal(diff.domContent.isBlank, false);
+                const stitched = decodePng(diff.stitchedPngBuffer);
+                assert.equal(stitched.width, w * 3 + 4);
+                assert.equal(stitched.height, h);
+                assert.equal(isSkikoArtifactName('skiko.wasm'), true);
+                assert.equal(isSkikoArtifactName('app.wasm'), false);
+                console.log('CANVAS_PARITY_HELPERS_OK');
+                """.trimIndent() + "\n"
+            )
+            val helperProc = ProcessBuilder(nodeBin, helperTest.absolutePath)
+                .redirectErrorStream(true)
+                .start()
+            val helperOut = helperProc.inputStream.bufferedReader().readText()
+            assertTrue(
+                helperProc.waitFor() == 0 && helperOut.contains("CANVAS_PARITY_HELPERS_OK"),
+                "Canvas parity Node helper test failed: $helperOut"
+            )
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `standalone tooling helpers have zero org_gradle_api dependencies`() {
         val classes = listOf(
             ViteConfigGenerator::class.java,
             ParityScriptGenerator::class.java,
+            CanvasParityScriptGenerator::class.java,
             WasmBinaryValidator::class.java,
             AssetManifestGenerator::class.java,
             EntryModuleResolver::class.java

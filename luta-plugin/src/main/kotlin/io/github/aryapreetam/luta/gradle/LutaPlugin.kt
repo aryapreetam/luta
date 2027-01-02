@@ -800,6 +800,89 @@ class LutaPlugin : Plugin<Project> {
                     }
                 }
             }
+
+            // 8. Register verifyCanvasParity (DOM vs. Skia Canvas visual/behavioral parity oracle)
+            if (compileProdWasm != null) {
+                val playwrightVersionOverride = project.providers.gradleProperty("luta.parity.playwrightVersion").orNull
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                val viewportsOverride = project.providers.gradleProperty("luta.canvasParity.viewports").orNull
+                    ?.split(",")
+                    ?.map { it.trim().lowercase() }
+                    ?.filter { it.isNotEmpty() }
+                    ?.takeIf { it.isNotEmpty() }
+                val dprsOverride = project.providers.gradleProperty("luta.canvasParity.dprs").orNull
+                    ?.split(",")
+                    ?.mapNotNull { it.trim().toDoubleOrNull() }
+                    ?.filter { it > 0.0 }
+                    ?.takeIf { it.isNotEmpty() }
+                val queryOverride = project.providers.gradleProperty("luta.canvasParity.query").orNull?.trim()
+                val refreshOverride = project.providers.gradleProperty("luta.canvasParity.refresh").orNull
+                    ?.trim()
+                    ?.equals("true", ignoreCase = true) == true
+                val baselineDirOverride = project.providers.gradleProperty("luta.canvasParity.baselineDir").orNull
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                val maxDiffPercentOverride = project.providers.gradleProperty("luta.canvasParity.maxDiffPercent").orNull
+                    ?.trim()
+                    ?.toDoubleOrNull()
+                val browserDistTask = project.tasks.matching { it.name == "wasmJsBrowserDistribution" }
+
+                project.tasks.register("verifyCanvasParity", VerifyCanvasParityTask::class.java) {
+                    description = "Verifies Engine.DOM against an Engine.CANVAS baseline in headless Chromium and generates an HTML parity report"
+                    group = "verification"
+                    dependsOn(browserDistTask)
+
+                    projectPath.convention(project.path)
+                    projectName.convention(moduleName)
+                    domDistributionDirectory.convention(
+                        project.layout.buildDirectory.dir("dist/wasmJs/productionExecutable")
+                    )
+                    if (baselineDirOverride != null) {
+                        canvasBaselineDirectory.convention(
+                            project.layout.projectDirectory.dir(baselineDirOverride)
+                        )
+                    } else {
+                        canvasBaselineDirectory.convention(
+                            project.layout.buildDirectory.dir("luta-canvas-baseline")
+                        )
+                    }
+                    projectRootDir.convention(project.layout.projectDirectory)
+                    rootDir.convention(project.rootProject.layout.projectDirectory)
+                    workingDirectory.convention(
+                        project.layout.buildDirectory.dir("luta/canvas-parity")
+                    )
+                    reportDirectory.convention(
+                        project.layout.buildDirectory.dir("reports/luta/canvas-parity")
+                    )
+                    viewports.convention(viewportsOverride ?: listOf("desktop", "mobile"))
+                    dprs.convention(dprsOverride ?: listOf(1.0, 2.0))
+                    channelTolerance.convention(24)
+                    if (maxDiffPercentOverride != null) {
+                        maxDiffPercent.convention(maxDiffPercentOverride)
+                    }
+                    timeoutMs.convention(30000)
+                    query.convention(queryOverride ?: "")
+                    refreshCanvasBaseline.convention(refreshOverride)
+                    playwrightVersion.convention(
+                        playwrightVersionOverride ?: VerifyWebParityTask.DEFAULT_PLAYWRIGHT_VERSION
+                    )
+                }
+            } else {
+                project.tasks.register("verifyCanvasParity") {
+                    description = "Verifies Engine.DOM against an Engine.CANVAS baseline in headless Chromium and generates an HTML parity report"
+                    group = "verification"
+                    doLast {
+                        throw GradleException(
+                            """
+                            |FAILURE: Cannot execute task :verifyCanvasParity.
+                            |Reason: Kotlin target 'wasmJs' with binaries.executable() is required for DOM vs. Canvas parity verification.
+                            |Fix: Add 'wasmJs { browser(); binaries.executable() }' to build.gradle.kts.
+                            """.trimMargin()
+                        )
+                    }
+                }
+            }
         }
     }
 
