@@ -261,13 +261,57 @@ function safeResolve(baseDir, reqPath) {
   return resolved;
 }
 
-function startStaticServer({ outputDir, entryFileName, resourcesDir, processedResourcesDir, cspHeader = null }) {
+function buildImportMap(nodeModulesDir) {
+  if (!nodeModulesDir || !fs.existsSync(nodeModulesDir)) return {};
+  const imports = {};
+  const registerPkg = (pkgName, pkgDir) => {
+    const pkgJsonPath = path.join(pkgDir, 'package.json');
+    if (!fs.existsSync(pkgJsonPath)) return;
+    try {
+      const pkg = JSON.parse(fs.readFileSync(pkgJsonPath, 'utf8'));
+      let entry = null;
+      if (typeof pkg.module === 'string') entry = pkg.module;
+      else if (typeof pkg.main === 'string') entry = pkg.main;
+      else if (pkg.exports && typeof pkg.exports['.'] === 'string') entry = pkg.exports['.'];
+      else if (pkg.exports && pkg.exports['.'] && typeof pkg.exports['.'].import === 'string') entry = pkg.exports['.'].import;
+      else if (pkg.exports && pkg.exports['.'] && typeof pkg.exports['.'].default === 'string') entry = pkg.exports['.'].default;
+      if (entry) {
+        const cleanEntry = entry.replace(/^\.\//, '');
+        imports[pkgName] = `/@luta_nm/${pkgName}/${cleanEntry}`;
+      }
+      imports[`${pkgName}/`] = `/@luta_nm/${pkgName}/`;
+    } catch (_) {}
+  };
+  try {
+    for (const entry of fs.readdirSync(nodeModulesDir, { withFileTypes: true })) {
+      if (entry.name.startsWith('.')) continue;
+      const entryPath = path.join(nodeModulesDir, entry.name);
+      if (entry.name.startsWith('@') && (entry.isDirectory() || entry.isSymbolicLink())) {
+        for (const scoped of fs.readdirSync(entryPath, { withFileTypes: true })) {
+          if (scoped.name.startsWith('.')) continue;
+          if (scoped.isDirectory() || scoped.isSymbolicLink()) {
+            registerPkg(`${entry.name}/${scoped.name}`, path.join(entryPath, scoped.name));
+          }
+        }
+      } else if (entry.isDirectory() || entry.isSymbolicLink()) {
+        registerPkg(entry.name, entryPath);
+      }
+    }
+  } catch (_) {}
+  return imports;
+}
+
+function startStaticServer({ outputDir, entryFileName, resourcesDir, processedResourcesDir, nodeModulesDir = null, cspHeader = null }) {
   const htmlCandidates = [resourcesDir, processedResourcesDir]
     .filter(Boolean)
     .map((d) => path.join(d, 'index.html'))
     .filter((f) => fs.existsSync(f));
 
-  const entryTag = `<script type="module" src="/${entryFileName}"></script>`;
+  const imports = !cspHeader ? buildImportMap(nodeModulesDir) : {};
+  const importMapTag = Object.keys(imports).length > 0
+    ? `<script type="importmap">\n${JSON.stringify({ imports }, null, 2)}\n</script>\n`
+    : '';
+  const entryTag = `${importMapTag}<script type="module" src="/${entryFileName}"></script>`;
   const html = htmlCandidates.length > 0
     ? fs.readFileSync(htmlCandidates[0], 'utf8').replace(/<script[^>]*src=["'][^"']*["'][^>]*><\/script>/gi, entryTag)
     : `<!DOCTYPE html><html><body><div id="root"></div>${entryTag}</body></html>`;
@@ -285,6 +329,17 @@ function startStaticServer({ outputDir, entryFileName, resourcesDir, processedRe
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       res.end(html);
       return;
+    }
+
+    if (pathname.startsWith('/@luta_nm/') && nodeModulesDir) {
+      const nmRel = pathname.slice('/@luta_nm/'.length);
+      const filePath = safeResolve(nodeModulesDir, nmRel);
+      if (filePath && fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
+        const ext = path.extname(filePath).toLowerCase();
+        res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
+        fs.createReadStream(filePath).pipe(res);
+        return;
+      }
     }
 
     const baseName = path.basename(pathname);
@@ -745,9 +800,10 @@ async function runInputMatrixSuite(browser, target, browserName) {
   const outDir = path.join(REPO_ROOT, 'tests', 'web-e2e', 'build', 'compileSync', target, 'main', 'developmentExecutable', 'kotlin');
   const resourcesDir = path.join(REPO_ROOT, 'tests', 'web-e2e', 'src', 'wasmJsMain', 'resources');
   const processedResourcesDir = path.join(REPO_ROOT, 'tests', 'web-e2e', 'build', 'processedResources', target, 'main');
+  const nodeModulesDir = path.join(REPO_ROOT, 'build', target === 'js' ? 'js' : 'wasm', 'node_modules');
   const entryFileName = resolveEntryFile(outDir, 'web-e2e');
 
-  const { server, url } = await startStaticServer({ outputDir: outDir, entryFileName, resourcesDir, processedResourcesDir });
+  const { server, url } = await startStaticServer({ outputDir: outDir, entryFileName, resourcesDir, processedResourcesDir, nodeModulesDir });
   let ctx = null;
   const selectAllShortcut = process.platform === 'darwin' ? 'Meta+A' : 'Control+A';
 
@@ -1631,8 +1687,9 @@ async function runMobileAndHybridSuite(pw, browser, browserName) {
   const outDir = path.join(REPO_ROOT, 'tests', 'web-e2e', 'build', 'compileSync', 'wasmJs', 'main', 'developmentExecutable', 'kotlin');
   const resourcesDir = path.join(REPO_ROOT, 'tests', 'web-e2e', 'src', 'wasmJsMain', 'resources');
   const processedResourcesDir = path.join(REPO_ROOT, 'tests', 'web-e2e', 'build', 'processedResources', 'wasmJs', 'main');
+  const nodeModulesDir = path.join(REPO_ROOT, 'build', 'wasm', 'node_modules');
   const entryFileName = resolveEntryFile(outDir, 'web-e2e');
-  const { server, url } = await startStaticServer({ outputDir: outDir, entryFileName, resourcesDir, processedResourcesDir });
+  const { server, url } = await startStaticServer({ outputDir: outDir, entryFileName, resourcesDir, processedResourcesDir, nodeModulesDir });
 
   try {
     if (browserName === 'chromium') {

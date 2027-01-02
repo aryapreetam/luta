@@ -78,8 +78,22 @@ Valid only when `engine` is `Engine.DOM` (default `false`; overrideable on CLI v
 | `wasmJsViteDistribution` | `wasmJs` | Bundles Binaryen-optimized production Wasm output (`productionExecutable/optimized`) via Vite 8 + Rolldown after running `validateWasmBinary`. |
 | `validateWasmBinary` | `wasmJs` | Verifies production `.wasm` bytecode, `_start` (and optional WasmGC `memory`) exports, `*.import-object.mjs` closure via Node V8, and `0 B` Skiko artifacts. |
 | `verifyWebParity` | `js`, `wasmJs` | Runs JS and Wasm outputs in headless Chromium and compares DOM tree, bounding boxes, computed styles, ARIA attributes, and rendered pixels. |
+| `verifyCanvasParity` | `wasmJs` | Compares the production `Engine.DOM` output against a cached `Engine.CANVAS` baseline (`build/luta-canvas-baseline`) across Desktop and Mobile viewports at `1x` and `2x` DPR, writing a side-by-side HTML report (`build/reports/luta/canvas-parity/index.html`) and JSON scorecard (`scorecard.json`). |
 
 All registered tasks are compatible with Gradle Configuration Cache.
+
+### `verifyCanvasParity` CLI Properties
+
+The first run builds and caches the `Engine.CANVAS` baseline via `-Pluta.engine=CANVAS` and restores the clean `Engine.DOM` distribution afterwards. Subsequent runs reuse the cached baseline until refreshed.
+
+| Property | Default | Purpose |
+| :--- | :--- | :--- |
+| `-Pluta.canvasParity.viewports` | `desktop,mobile` | Comma-separated viewport presets (`desktop` `1280×800`, `mobile` `390×844`). |
+| `-Pluta.canvasParity.dprs` | `1,2` | Comma-separated device pixel ratios to capture. |
+| `-Pluta.canvasParity.query` | `""` | Query string appended to both URLs (for example `?scene=home`). |
+| `-Pluta.canvasParity.refresh` | `false` | Forces a rebuild of the cached `Engine.CANVAS` baseline. |
+| `-Pluta.canvasParity.baselineDir` | `build/luta-canvas-baseline` | Points to a prebuilt `Engine.CANVAS` distribution directory. |
+| `-Pluta.canvasParity.maxDiffPercent` | *(unset)* | Optional upper bound on pixel diff percentage (above anti-alias tolerance `24`) that fails the task when exceeded. |
 
 ---
 
