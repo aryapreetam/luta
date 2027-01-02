@@ -37,6 +37,9 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Run Release Readiness, Changelog & Docs Lint
+        run: node scripts/check-release-readiness.mjs --ci --self-test
+
       - name: Run luta-plugin check
         run: ./gradlew -p luta-plugin check --no-configuration-cache
 
